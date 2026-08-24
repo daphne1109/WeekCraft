@@ -101,6 +101,8 @@ For a personal adjustment, use **Give one thing more room**: choose an item, res
 
 When the preferred day is full, **Draft reallocation** may move an eligible one-off flexible block to another free day. It will never move fixed, personal, locked, pinned, or recurring blocks. Every move and new block is shown in the draft before it is applied, and the most recent applied reallocation can be undone from the Dashboard.
 
+Use **Focus preferences** to set your earliest and latest focus times and a daily flexible-work limit. Both allocation and reallocation drafts respect the focus window; full-week allocation also respects the daily limit.
+
 Natural-language requests and AI-assisted reallocation are intentionally a future layer over this guarded scheduling core; see [SMART_TIME_ALLOCATION_PLAN.md](SMART_TIME_ALLOCATION_PLAN.md).
 
 ## Data and privacy

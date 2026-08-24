@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { defaultRoutineDefaults, seededData, STORAGE_KEY, timetableForWeek, type CalendarBlock, type Commitment, type PlannerData, type RepeatType, type RoutineDefaults } from './planner-data'
+import { defaultRoutineDefaults, defaultSchedulingPreferences, seededData, STORAGE_KEY, timetableForWeek, type CalendarBlock, type Commitment, type PlannerData, type RepeatType, type RoutineDefaults, type SchedulingPreferences } from './planner-data'
 import { Dashboard } from './Dashboard'
 import { makeAllocationDrafts, makeReallocationDraft } from './smart-allocation'
 import type { AllocationRequest, ReallocationDraft } from './smart-allocation'
@@ -60,6 +60,7 @@ function App() {
   const [commitmentDraft, setCommitmentDraft] = useState<CommitmentDraft | null>(null)
   const [targetEditorOpen, setTargetEditorOpen] = useState(false)
   const [routineDraft, setRoutineDraft] = useState<RoutineDefaults | null>(null)
+  const [preferencesDraft, setPreferencesDraft] = useState<SchedulingPreferences | null>(null)
   const [view, setView] = useState<'planner' | 'dashboard'>('planner')
   const [allocationDraft, setAllocationDraft] = useState<CalendarBlock[] | null>(null)
   const [reallocationDraft, setReallocationDraft] = useState<ReallocationDraft | null>(null)
@@ -81,6 +82,7 @@ function App() {
   const currentWeekDates = useMemo(() => weekDates(activeWeek), [activeWeek])
   const calendarBlocks = useMemo(() => currentBlocks.filter((block) => calendarFilterId === 'all' || block.commitmentId === calendarFilterId), [currentBlocks, calendarFilterId])
   const routineDefaults = data.routineDefaults ?? defaultRoutineDefaults
+  const schedulingPreferences = data.schedulingPreferences ?? defaultSchedulingPreferences
   const summary = useMemo(() => {
     const sum = (types: string[]) => currentBlocks.filter((block) => types.includes(block.type)).reduce((total, block) => total + blockMinutes(block), 0)
     const fixed = sum(['fixed']), flexible = sum(['allocation', 'buffer']), personal = sum(['personal'])
@@ -270,14 +272,14 @@ function App() {
     if (block.recurrenceTemplateId) return
     setData((current) => ({ ...current, blocks: current.blocks.map((item) => item.id === block.id ? { ...item, actualMinutes, completed } : item) }))
   }
-  const createAllocationDraft = (request?: AllocationRequest) => setAllocationDraft(makeAllocationDrafts({ blocks: currentBlocks, commitments: data.commitments, weekStart: activeWeek, request }))
+  const createAllocationDraft = (request?: AllocationRequest) => setAllocationDraft(makeAllocationDrafts({ blocks: currentBlocks, commitments: data.commitments, weekStart: activeWeek, startHour: schedulingPreferences.focusStart, endHour: schedulingPreferences.focusEnd, maxDailyMinutes: schedulingPreferences.dailyFlexibleMinutes, request }))
   const applyAllocationDraft = () => {
     if (!allocationDraft?.length) return
     setData((current) => ({ ...current, blocks: [...current.blocks, ...allocationDraft] }))
     setAllocationDraft(null)
     setView('planner')
   }
-  const createReallocationDraft = (request: AllocationRequest) => setReallocationDraft(makeReallocationDraft({ blocks: currentBlocks, commitments: data.commitments, weekStart: activeWeek, request }))
+  const createReallocationDraft = (request: AllocationRequest) => setReallocationDraft(makeReallocationDraft({ blocks: currentBlocks, commitments: data.commitments, weekStart: activeWeek, startHour: schedulingPreferences.focusStart, endHour: schedulingPreferences.focusEnd, request }))
   const applyReallocationDraft = () => {
     if (!reallocationDraft || (!reallocationDraft.additions.length && !reallocationDraft.moves.length)) return
     setLastReallocation([...data.blocks])
@@ -293,8 +295,8 @@ function App() {
       <div className="week-switcher"><button onClick={() => setActiveWeek((week) => addDays(week, -7))} aria-label="Previous week">‹</button><strong>Week {isoWeek(activeWeek)}</strong><span>{shortDate(currentWeekDates[0])} — {shortDate(currentWeekDates[6])}</span><button onClick={() => setActiveWeek((week) => addDays(week, 7))} aria-label="Next week">›</button></div>
       <div className="topbar-actions"><button className="ghost-button nav-active" onClick={() => setView('planner')}>Calendar</button><button className="ghost-button">Dashboard</button><button className="avatar" aria-label="Profile">Y</button></div>
     </header>
-    <Dashboard commitments={data.commitments} blocks={currentBlocks} onAdjustTargets={() => setTargetEditorOpen(true)} onActualChange={updateActual} onAllocate={() => createAllocationDraft()} onReallocate={createReallocationDraft} onUndo={undoReallocation} canUndo={Boolean(lastReallocation)} />
-    <AnimatePresence>{targetEditorOpen && <TargetEditor commitments={data.commitments} onChange={updateTarget} onClose={() => setTargetEditorOpen(false)} />}{allocationDraft && <AllocationDraftDialog blocks={allocationDraft} commitments={data.commitments} onClose={() => setAllocationDraft(null)} onApply={applyAllocationDraft} />}{reallocationDraft && <ReallocationDialog draft={reallocationDraft} commitments={data.commitments} onClose={() => setReallocationDraft(null)} onApply={applyReallocationDraft} />}</AnimatePresence>
+    <Dashboard commitments={data.commitments} blocks={currentBlocks} preferences={schedulingPreferences} onPreferences={() => setPreferencesDraft({ ...schedulingPreferences })} onAdjustTargets={() => setTargetEditorOpen(true)} onActualChange={updateActual} onAllocate={() => createAllocationDraft()} onReallocate={createReallocationDraft} onUndo={undoReallocation} canUndo={Boolean(lastReallocation)} />
+    <AnimatePresence>{targetEditorOpen && <TargetEditor commitments={data.commitments} onChange={updateTarget} onClose={() => setTargetEditorOpen(false)} />}{preferencesDraft && <SchedulingPreferencesEditor draft={preferencesDraft} onChange={setPreferencesDraft} onClose={() => setPreferencesDraft(null)} onSave={() => { setData((current) => ({ ...current, schedulingPreferences: preferencesDraft })); setPreferencesDraft(null) }} />}{allocationDraft && <AllocationDraftDialog blocks={allocationDraft} commitments={data.commitments} onClose={() => setAllocationDraft(null)} onApply={applyAllocationDraft} />}{reallocationDraft && <ReallocationDialog draft={reallocationDraft} commitments={data.commitments} onClose={() => setReallocationDraft(null)} onApply={applyReallocationDraft} />}</AnimatePresence>
   </main>
 
   return <main className="app-shell">
@@ -373,6 +375,14 @@ function RoutineEditor({ draft, onChange, onClose, onSave }: { draft: RoutineDef
     <div className="editor-head"><div><p className="eyebrow">ROUTINE DEFAULTS</p><h2>Set routine times</h2></div><button type="button" className="close-button" onClick={onClose}>×</button></div><p className="target-intro">These defaults are used the next time you add a Lunch, Dinner, or Commute recurring series.</p>
     <div className="routine-settings"><h3>Lunch</h3><div className="field-grid">{timeSelect('Start', 'lunchStart')}{timeSelect('End', 'lunchEnd')}</div><h3>Dinner</h3><div className="field-grid">{timeSelect('Start', 'dinnerStart')}{timeSelect('End', 'dinnerEnd')}</div><h3>Weekday commute</h3><div className="field-grid">{timeSelect('Morning start', 'commuteMorningStart')}{timeSelect('Morning end', 'commuteMorningEnd')}{timeSelect('Evening start', 'commuteEveningStart')}{timeSelect('Evening end', 'commuteEveningEnd')}</div></div>
     <div className="editor-actions"><span /><button type="button" className="ghost-button" onClick={onClose}>Cancel</button><button className="primary-button" onClick={onSave}>Save defaults</button></div>
+  </motion.section></motion.div>
+}
+function SchedulingPreferencesEditor({ draft, onChange, onClose, onSave }: { draft: SchedulingPreferences; onChange: (draft: SchedulingPreferences) => void; onClose: () => void; onSave: () => void }) {
+  const update = <K extends keyof SchedulingPreferences>(key: K, value: SchedulingPreferences[K]) => onChange({ ...draft, [key]: value })
+  const times = TIME_OPTIONS.filter((time) => time >= CALENDAR_START && time <= CALENDAR_END)
+  return <motion.div className="modal-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onMouseDown={onClose}><motion.section className="block-editor" initial={{ opacity: 0, y: 18, scale: .98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 12, scale: .98 }} onMouseDown={(event) => event.stopPropagation()}>
+    <div className="editor-head"><div><p className="eyebrow">FOCUS PREFERENCES</p><h2>Set a sustainable rhythm</h2></div><button type="button" className="close-button" onClick={onClose}>×</button></div><p className="target-intro">The draft allocator will only place new focus blocks inside this window and will stop once the daily flexible-work limit is reached. Existing blocks remain unchanged.</p>
+    <div className="field-grid"><label>Earliest focus time<select value={draft.focusStart} onChange={(event) => update('focusStart', Number(event.target.value))}>{times.filter((time) => time < draft.focusEnd).map((time) => <option value={time} key={time}>{formatTime(time)}</option>)}</select></label><label>Latest focus end<select value={draft.focusEnd} onChange={(event) => update('focusEnd', Number(event.target.value))}>{times.filter((time) => time > draft.focusStart).map((time) => <option value={time} key={time}>{formatTime(time)}</option>)}</select></label></div><label>Daily flexible-work limit<input type="number" min="1" max="16" step="0.25" value={draft.dailyFlexibleMinutes / 60} onChange={(event) => update('dailyFlexibleMinutes', Math.max(60, Number(event.target.value) * 60))} /></label><p className="editor-note">Current limit: <strong>{hours(draft.dailyFlexibleMinutes)} of flexible work a day</strong>.</p><div className="editor-actions"><span /><button type="button" className="ghost-button" onClick={onClose}>Cancel</button><button className="primary-button" onClick={onSave}>Save preferences</button></div>
   </motion.section></motion.div>
 }
 function SeriesActionDialog({ action, onChoose, onClose }: { action: SeriesAction; onChoose: (scope: SeriesScope) => void; onClose: () => void }) {

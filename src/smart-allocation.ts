@@ -2,18 +2,19 @@ import type { CalendarBlock, Commitment } from './planner-data'
 
 export type AllocationRequest = { focusCommitmentId?: string; reserveMinutes?: number; preferredDay?: number }
 export type ReallocationDraft = { additions: CalendarBlock[]; moves: Array<{ before: CalendarBlock; after: CalendarBlock }> }
-type AllocationInput = { blocks: CalendarBlock[]; commitments: Commitment[]; weekStart: string; startHour?: number; endHour?: number; request?: AllocationRequest }
+type AllocationInput = { blocks: CalendarBlock[]; commitments: Commitment[]; weekStart: string; startHour?: number; endHour?: number; maxDailyMinutes?: number; request?: AllocationRequest }
 
 const priorityValue = { high: 3, medium: 2, low: 1 }
 const duration = (block: CalendarBlock) => (block.end - block.start) * 60
 
 /** Pure scheduling core: it never mutates existing blocks and only returns a draft. */
-export function makeAllocationDrafts({ blocks, commitments, weekStart, startHour = 6, endHour = 23, request }: AllocationInput): CalendarBlock[] {
+export function makeAllocationDrafts({ blocks, commitments, weekStart, startHour = 6, endHour = 23, maxDailyMinutes = 8 * 60, request }: AllocationInput): CalendarBlock[] {
   const remaining = new Map(commitments.map((item) => [item.id, Math.max(0, item.targetMinutes - blocks.filter((block) => block.commitmentId === item.id && (block.type === 'allocation' || block.type === 'buffer')).reduce((sum, block) => sum + duration(block), 0))]))
   if (request?.focusCommitmentId && request.reserveMinutes) remaining.set(request.focusCommitmentId, (remaining.get(request.focusCommitmentId) ?? 0) + request.reserveMinutes)
   const ordered = [...commitments].filter((item) => (remaining.get(item.id) ?? 0) > 0).sort((a, b) => Number(b.id === request?.focusCommitmentId) - Number(a.id === request?.focusCommitmentId) || priorityValue[b.priority] - priorityValue[a.priority] || (a.deadline ?? '9999').localeCompare(b.deadline ?? '9999'))
   const proposed: CalendarBlock[] = []
   const dailyMinutes = new Map<string, number>()
+  const dailyTotals = new Map<number, number>([0, 1, 2, 3, 4, 5, 6].map((day) => [day, blocks.filter((block) => block.day === day && (block.type === 'allocation' || block.type === 'buffer')).reduce((sum, block) => sum + duration(block), 0)]))
   const dailyCap = 4 * 60
   for (const item of ordered) {
     let minutesLeft = remaining.get(item.id) ?? 0
@@ -22,19 +23,22 @@ export function makeAllocationDrafts({ blocks, commitments, weekStart, startHour
       if (minutesLeft <= 0) break
       const dayKey = `${item.id}:${day}`
       const roomToday = Math.max(0, dailyCap - (dailyMinutes.get(dayKey) ?? 0))
-      if (!roomToday) continue
+      const totalRoomToday = Math.max(0, maxDailyMinutes - (dailyTotals.get(day) ?? 0))
+      if (!roomToday || !totalRoomToday) continue
       for (let start = startHour; start < endHour && minutesLeft > 0; start += .25) {
         const remainingToday = Math.max(0, roomToday - (dailyMinutes.get(dayKey) ?? 0))
-        if (!remainingToday) break
+        const remainingTotalToday = Math.max(0, maxDailyMinutes - (dailyTotals.get(day) ?? 0))
+        if (!remainingToday || !remainingTotalToday) break
         if ([...blocks, ...proposed].some((block) => block.day === day && start < block.end && start + .25 > block.start)) continue
         let end = start
-        const maxEnd = Math.min(endHour, start + Math.min(2, minutesLeft / 60, remainingToday / 60))
+        const maxEnd = Math.min(endHour, start + Math.min(2, minutesLeft / 60, remainingToday / 60, remainingTotalToday / 60))
         while (end < maxEnd && ![...blocks, ...proposed].some((block) => block.day === day && end < block.end && end + .25 > block.start)) end += .25
         if (end <= start) continue
         proposed.push({ id: crypto.randomUUID(), title: `${item.name} focus`, commitmentId: item.id, type: item.id === 'buffer' ? 'buffer' : 'allocation', day, start, end, weekStart })
         const scheduledMinutes = (end - start) * 60
         minutesLeft -= scheduledMinutes
         dailyMinutes.set(dayKey, (dailyMinutes.get(dayKey) ?? 0) + scheduledMinutes)
+        dailyTotals.set(day, (dailyTotals.get(day) ?? 0) + scheduledMinutes)
         start = end - .25
       }
     }
