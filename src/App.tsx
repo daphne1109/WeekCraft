@@ -27,6 +27,7 @@ function App() {
   const [draggedId, setDraggedId] = useState<string | null>(null)
   const [resize, setResize] = useState<{ id: string; top: number; height: number } | null>(null)
   const [commitmentDraft, setCommitmentDraft] = useState<CommitmentDraft | null>(null)
+  const [targetEditorOpen, setTargetEditorOpen] = useState(false)
   useEffect(() => { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)) }, [data])
   const summary = useMemo(() => {
     const sum = (types: string[]) => data.blocks.filter((block) => types.includes(block.type)).reduce((total, block) => total + blockMinutes(block), 0)
@@ -78,6 +79,7 @@ function App() {
     setData((current) => ({ commitments: current.commitments.filter((item) => item.id !== commitmentDraft.id), blocks: current.blocks.map((block) => block.commitmentId === commitmentDraft.id ? { ...block, commitmentId: undefined } : block) }))
     setCommitmentDraft(null)
   }
+  const updateTarget = (id: string, targetMinutes: number) => setData((current) => ({ ...current, commitments: current.commitments.map((item) => item.id === id ? { ...item, targetMinutes: Math.max(0, targetMinutes) } : item) }))
   const moveBlock = (event: React.DragEvent<HTMLDivElement>, day: number) => {
     event.preventDefault()
     const block = data.blocks.find((item) => item.id === draggedId)
@@ -129,14 +131,14 @@ function App() {
       <aside className="sidebar">
         <section className="focus-card"><div className="focus-icon">✦</div><div><p className="eyebrow">WEEKLY RHYTHM</p><h2>{hours(summary.planned)} planned</h2><p>{hours(summary.free)} remains open. You have room to breathe.</p></div></section>
         <section className="routine-card"><p className="eyebrow">RECURRING BASICS</p><h2>Set the frame of your week</h2><div><button onClick={() => addRoutine('sleep')}>☾ Sleep</button><button onClick={() => addRoutine('lunch')}>⌁ Lunch</button><button onClick={() => addRoutine('commute')}>↔ Commute</button></div></section>
-        <section className="commitments-card"><div className="card-title"><div><p className="eyebrow">COMMITMENTS</p><h2>Target progress</h2></div><button className="icon-button" onClick={() => setCommitmentDraft(newCommitment())} aria-label="Add commitment">＋</button></div><div className="commitment-list">{data.commitments.map((commitment) => {
+        <section className="commitments-card"><div className="card-title"><div><p className="eyebrow">COMMITMENTS</p><h2>Target progress</h2></div><div className="commitment-actions"><button className="small-button" onClick={() => setTargetEditorOpen(true)}>Set all</button><button className="icon-button" onClick={() => setCommitmentDraft(newCommitment())} aria-label="Add commitment">＋</button></div></div><div className="commitment-list">{data.commitments.map((commitment) => {
           const allocated = scheduled(commitment), fixed = fixedFor(commitment), remaining = commitment.targetMinutes - allocated, progress = Math.min(100, (allocated / commitment.targetMinutes) * 100)
           return <motion.button layout className={`commitment ${remaining < 0 ? 'over-target' : ''}`} onClick={() => setCommitmentDraft({ ...commitment })} key={commitment.id}><div className="commitment-line"><span className="color-dot" style={{ background: commitment.color }} /><strong>{commitment.name}</strong><span className="target-label">{hours(allocated)} / {hours(commitment.targetMinutes)}</span></div><div className="progress-track"><span style={{ width: `${progress}%`, background: commitment.color }} /></div><div className="commitment-meta"><span>{remaining >= 0 ? `${hours(remaining)} to allocate` : `⚠ ${hours(Math.abs(remaining))} over target`}</span>{fixed > 0 && <span>{hours(fixed)} fixed</span>}</div></motion.button>
         })}</div></section>
         <section className="tip-card"><span>⌁</span><p><strong>Start small.</strong> Add your recurring basics first, then protect the work that needs deep focus.</p></section>
       </aside>
     </section>
-    <AnimatePresence>{draft && <BlockEditor draft={draft} commitments={data.commitments} onChange={setDraft} onClose={() => setDraft(null)} onSave={saveBlock} onDelete={deleteBlock} />}{commitmentDraft && <CommitmentEditor draft={commitmentDraft} onChange={setCommitmentDraft} onClose={() => setCommitmentDraft(null)} onSave={saveCommitment} onDelete={deleteCommitment} />}</AnimatePresence>
+    <AnimatePresence>{draft && <BlockEditor draft={draft} commitments={data.commitments} onChange={setDraft} onClose={() => setDraft(null)} onSave={saveBlock} onDelete={deleteBlock} />}{commitmentDraft && <CommitmentEditor draft={commitmentDraft} onChange={setCommitmentDraft} onClose={() => setCommitmentDraft(null)} onSave={saveCommitment} onDelete={deleteCommitment} />}{targetEditorOpen && <TargetEditor commitments={data.commitments} onChange={updateTarget} onClose={() => setTargetEditorOpen(false)} />}</AnimatePresence>
   </main>
 }
 function Stat({ label, value, detail, tone }: { label: string; value: string; detail: string; tone: string }) { return <article className={`stat ${tone}`}><p>{label}</p><strong>{value}</strong><span>{detail}</span></article> }
@@ -161,5 +163,12 @@ function CommitmentEditor({ draft, onChange, onClose, onSave, onDelete }: { draf
     <div className="field-grid"><label>Colour<input type="color" value={draft.color} onChange={(event) => update('color', event.target.value)} /></label><label>Deadline (optional)<input type="date" value={draft.deadline ?? ''} onChange={(event) => update('deadline', event.target.value || undefined)} /></label></div><label>Remarks (optional)<input value={draft.remarks ?? ''} placeholder="Assessment, interview, focus area…" onChange={(event) => update('remarks', event.target.value || undefined)} /></label>
     <p className="editor-note">Targets measure <strong>flexible study/work time only</strong>. Fixed classes are shown separately.</p><div className="editor-actions">{draft.id && <button type="button" className="delete-button" onClick={onDelete}>Delete</button>}<span /><button type="button" className="ghost-button" onClick={onClose}>Cancel</button><button className="primary-button" disabled={!draft.name.trim()}>Save commitment</button></div>
   </motion.form></motion.div>
+}
+function TargetEditor({ commitments, onChange, onClose }: { commitments: Commitment[]; onChange: (id: string, targetMinutes: number) => void; onClose: () => void }) {
+  return <motion.div className="modal-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onMouseDown={onClose}><motion.section className="block-editor target-editor" initial={{ opacity: 0, y: 18, scale: .98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 12, scale: .98 }} onMouseDown={(event) => event.stopPropagation()}>
+    <div className="editor-head"><div><p className="eyebrow">WEEKLY WORK TARGETS</p><h2>Set everything at once</h2></div><button type="button" className="close-button" onClick={onClose}>×</button></div><p className="target-intro">These are flexible study/work targets. Fixed classes and meetings remain tracked separately.</p>
+    <div className="target-table"><div className="target-table-head"><span>Commitment</span><span>Hours / week</span></div>{commitments.map((commitment) => <div className="target-row" key={commitment.id}><div><span className="color-dot" style={{ background: commitment.color }} /><strong>{commitment.name}</strong><small>{commitment.priority} priority</small></div><label><input aria-label={`${commitment.name} weekly target`} type="number" min="0" step="0.25" value={commitment.targetMinutes / 60} onChange={(event) => onChange(commitment.id, Number(event.target.value) * 60)} /><span>h</span></label></div>)}</div>
+    <div className="editor-actions"><span /><button className="primary-button" onClick={onClose}>Done</button></div>
+  </motion.section></motion.div>
 }
 export default App
