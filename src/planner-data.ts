@@ -16,6 +16,8 @@ export const timetableBlocks: CalendarBlock[] = [
   { id: 'tt-fyp-meeting', title: 'FYP Weekly Meeting', commitmentId: 'fyp', type: 'fixed', day: 3, start: 20, end: 22, locked: true },
 ]
 
+export const timetableForWeek = (weekStart: string): CalendarBlock[] => timetableBlocks.map((block) => ({ ...block, id: `${weekStart}-${block.id}`, weekStart }))
+
 export const seededData: PlannerData = {
   commitments: [
     { id: 'fit3143', name: 'FIT3143', targetMinutes: 13 * 60, color: '#d87554', priority: 'high', remarks: 'Applied Assessment' },
@@ -29,7 +31,7 @@ export const seededData: PlannerData = {
     { id: 'buffer', name: 'Buffer', targetMinutes: 4 * 60, color: '#9d9b87', priority: 'medium' },
   ],
   blocks: ([
-    ...timetableBlocks,
+    ...timetableForWeek('2026-08-31'),
     { id: 'b6', title: 'FYP research', commitmentId: 'fyp', type: 'allocation', day: 1, start: 14, end: 16 },
     { id: 'b7', title: 'FIT3181 revision', commitmentId: 'fit3181', type: 'allocation', day: 2, start: 18, end: 21 },
     { id: 'b8', title: 'Internship applications', commitmentId: 'internship', type: 'allocation', day: 4, start: 10, end: 12 },
@@ -39,7 +41,7 @@ export const seededData: PlannerData = {
     { id: 'b12', title: 'Lunch', type: 'personal', day: 3, start: 12, end: 13 },
     { id: 'b13', title: 'Lunch', type: 'personal', day: 4, start: 12, end: 13 },
     { id: 'b14', title: 'Open buffer', commitmentId: 'buffer', type: 'buffer', day: 5, start: 10, end: 12 },
-  ] as CalendarBlock[]).map((block) => ({ ...block, weekStart: '2026-08-31' })),
+  ] as CalendarBlock[]).map((block) => block.weekStart ? block : { ...block, weekStart: '2026-08-31' }),
 }
 
 export const STORAGE_KEY = 'time-weaver-planner-v1'

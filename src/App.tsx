@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useMemo, useState } from 'react'
-import { seededData, STORAGE_KEY, timetableBlocks, type CalendarBlock, type Commitment, type PlannerData } from './planner-data'
+import { seededData, STORAGE_KEY, timetableForWeek, type CalendarBlock, type Commitment, type PlannerData } from './planner-data'
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const CALENDAR_START = 6
@@ -39,6 +39,9 @@ function App() {
   useEffect(() => { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)) }, [data])
   useEffect(() => { localStorage.setItem(ACTIVE_WEEK_KEY, activeWeek) }, [activeWeek])
   const isCurrentWeek = (block: CalendarBlock) => (block.weekStart ?? DEFAULT_WEEK) === activeWeek
+  useEffect(() => {
+    setData((current) => current.blocks.some((block) => (block.weekStart ?? DEFAULT_WEEK) === activeWeek && block.type === 'fixed') ? current : { ...current, blocks: [...current.blocks, ...timetableForWeek(activeWeek)] })
+  }, [activeWeek])
   const currentBlocks = useMemo(() => data.blocks.filter(isCurrentWeek), [data.blocks, activeWeek])
   const currentWeekDates = useMemo(() => weekDates(activeWeek), [activeWeek])
   const summary = useMemo(() => {
@@ -54,7 +57,7 @@ function App() {
   const clearSchedule = () => { if (window.confirm('Clear this week’s calendar blocks while keeping your commitment items?')) setData((current) => ({ ...current, blocks: current.blocks.filter((block) => !isCurrentWeek(block)) })) }
   const loadTimetable = () => {
     if (!window.confirm('Replace current fixed timetable blocks with the timetable from your Week 36 screenshot? Flexible blocks will be kept.')) return
-    setData((current) => ({ ...current, blocks: [...current.blocks.filter((block) => !isCurrentWeek(block) || block.type !== 'fixed'), ...timetableBlocks.map((block) => ({ ...block, weekStart: activeWeek }))] }))
+    setData((current) => ({ ...current, blocks: [...current.blocks.filter((block) => !isCurrentWeek(block) || block.type !== 'fixed'), ...timetableForWeek(activeWeek)] }))
   }
   const addRoutine = (kind: 'sleep' | 'lunch' | 'commute') => {
     const templates: Record<typeof kind, Omit<CalendarBlock, 'id'>[]> = {
