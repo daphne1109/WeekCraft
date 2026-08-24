@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { defaultRoutineDefaults, defaultSchedulingPreferences, seededData, STORAGE_KEY, timetableForWeek, type CalendarBlock, type Commitment, type PlannerData, type RepeatType, type RoutineDefaults, type SchedulingPreferences } from './planner-data'
 import { Dashboard } from './Dashboard'
-import { makeAllocationDrafts, makeReallocationDraft } from './smart-allocation'
+import { makeAllocationDrafts, makeCatchUpDrafts, makeReallocationDraft } from './smart-allocation'
 import type { AllocationRequest, ReallocationDraft } from './smart-allocation'
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -273,6 +273,7 @@ function App() {
     setData((current) => ({ ...current, blocks: current.blocks.map((item) => item.id === block.id ? { ...item, actualMinutes, completed } : item) }))
   }
   const createAllocationDraft = (request?: AllocationRequest) => setAllocationDraft(makeAllocationDrafts({ blocks: currentBlocks, commitments: data.commitments, weekStart: activeWeek, startHour: schedulingPreferences.focusStart, endHour: schedulingPreferences.focusEnd, maxDailyMinutes: schedulingPreferences.dailyFlexibleMinutes, request }))
+  const createCatchUpDraft = () => setAllocationDraft(makeCatchUpDrafts({ blocks: currentBlocks, commitments: data.commitments, weekStart: activeWeek, startHour: schedulingPreferences.focusStart, endHour: schedulingPreferences.focusEnd, maxDailyMinutes: schedulingPreferences.dailyFlexibleMinutes }))
   const applyAllocationDraft = () => {
     if (!allocationDraft?.length) return
     setData((current) => ({ ...current, blocks: [...current.blocks, ...allocationDraft] }))
@@ -295,7 +296,7 @@ function App() {
       <div className="week-switcher"><button onClick={() => setActiveWeek((week) => addDays(week, -7))} aria-label="Previous week">‹</button><strong>Week {isoWeek(activeWeek)}</strong><span>{shortDate(currentWeekDates[0])} — {shortDate(currentWeekDates[6])}</span><button onClick={() => setActiveWeek((week) => addDays(week, 7))} aria-label="Next week">›</button></div>
       <div className="topbar-actions"><button className="ghost-button nav-active" onClick={() => setView('planner')}>Calendar</button><button className="ghost-button">Dashboard</button><button className="avatar" aria-label="Profile">Y</button></div>
     </header>
-    <Dashboard commitments={data.commitments} blocks={currentBlocks} preferences={schedulingPreferences} onPreferences={() => setPreferencesDraft({ ...schedulingPreferences })} onAdjustTargets={() => setTargetEditorOpen(true)} onActualChange={updateActual} onAllocate={() => createAllocationDraft()} onReallocate={createReallocationDraft} onUndo={undoReallocation} canUndo={Boolean(lastReallocation)} />
+    <Dashboard commitments={data.commitments} blocks={currentBlocks} preferences={schedulingPreferences} onPreferences={() => setPreferencesDraft({ ...schedulingPreferences })} onAdjustTargets={() => setTargetEditorOpen(true)} onActualChange={updateActual} onAllocate={() => createAllocationDraft()} onCatchUp={createCatchUpDraft} onReallocate={createReallocationDraft} onUndo={undoReallocation} canUndo={Boolean(lastReallocation)} />
     <AnimatePresence>{targetEditorOpen && <TargetEditor commitments={data.commitments} onChange={updateTarget} onClose={() => setTargetEditorOpen(false)} />}{preferencesDraft && <SchedulingPreferencesEditor draft={preferencesDraft} onChange={setPreferencesDraft} onClose={() => setPreferencesDraft(null)} onSave={() => { setData((current) => ({ ...current, schedulingPreferences: preferencesDraft })); setPreferencesDraft(null) }} />}{allocationDraft && <AllocationDraftDialog blocks={allocationDraft} commitments={data.commitments} onClose={() => setAllocationDraft(null)} onApply={applyAllocationDraft} />}{reallocationDraft && <ReallocationDialog draft={reallocationDraft} commitments={data.commitments} onClose={() => setReallocationDraft(null)} onApply={applyReallocationDraft} />}</AnimatePresence>
   </main>
 

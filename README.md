@@ -103,6 +103,8 @@ When the preferred day is full, **Draft reallocation** may move an eligible one-
 
 Use **Focus preferences** to set your earliest and latest focus times and a daily flexible-work limit. Both allocation and reallocation drafts respect the focus window; full-week allocation also respects the daily limit.
 
+The execution log compares the planned duration of each flexible block with its recorded actual hours. When there is a shortfall, **Draft catch-up** proposes only the missing time (not every outstanding weekly target), using the same focus preferences and approval flow.
+
 Natural-language requests and AI-assisted reallocation are intentionally a future layer over this guarded scheduling core; see [SMART_TIME_ALLOCATION_PLAN.md](SMART_TIME_ALLOCATION_PLAN.md).
 
 ## Data and privacy

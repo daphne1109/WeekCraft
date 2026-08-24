@@ -2,14 +2,14 @@ import type { CalendarBlock, Commitment } from './planner-data'
 
 export type AllocationRequest = { focusCommitmentId?: string; reserveMinutes?: number; preferredDay?: number }
 export type ReallocationDraft = { additions: CalendarBlock[]; moves: Array<{ before: CalendarBlock; after: CalendarBlock }> }
-type AllocationInput = { blocks: CalendarBlock[]; commitments: Commitment[]; weekStart: string; startHour?: number; endHour?: number; maxDailyMinutes?: number; request?: AllocationRequest }
+type AllocationInput = { blocks: CalendarBlock[]; commitments: Commitment[]; weekStart: string; startHour?: number; endHour?: number; maxDailyMinutes?: number; request?: AllocationRequest; explicitMinutesByCommitment?: Record<string, number> }
 
 const priorityValue = { high: 3, medium: 2, low: 1 }
 const duration = (block: CalendarBlock) => (block.end - block.start) * 60
 
 /** Pure scheduling core: it never mutates existing blocks and only returns a draft. */
-export function makeAllocationDrafts({ blocks, commitments, weekStart, startHour = 6, endHour = 23, maxDailyMinutes = 8 * 60, request }: AllocationInput): CalendarBlock[] {
-  const remaining = new Map(commitments.map((item) => [item.id, Math.max(0, item.targetMinutes - blocks.filter((block) => block.commitmentId === item.id && (block.type === 'allocation' || block.type === 'buffer')).reduce((sum, block) => sum + duration(block), 0))]))
+export function makeAllocationDrafts({ blocks, commitments, weekStart, startHour = 6, endHour = 23, maxDailyMinutes = 8 * 60, request, explicitMinutesByCommitment }: AllocationInput): CalendarBlock[] {
+  const remaining = new Map(commitments.map((item) => [item.id, explicitMinutesByCommitment ? Math.max(0, explicitMinutesByCommitment[item.id] ?? 0) : Math.max(0, item.targetMinutes - blocks.filter((block) => block.commitmentId === item.id && (block.type === 'allocation' || block.type === 'buffer')).reduce((sum, block) => sum + duration(block), 0))]))
   if (request?.focusCommitmentId && request.reserveMinutes) remaining.set(request.focusCommitmentId, (remaining.get(request.focusCommitmentId) ?? 0) + request.reserveMinutes)
   const ordered = [...commitments].filter((item) => (remaining.get(item.id) ?? 0) > 0).sort((a, b) => Number(b.id === request?.focusCommitmentId) - Number(a.id === request?.focusCommitmentId) || priorityValue[b.priority] - priorityValue[a.priority] || (a.deadline ?? '9999').localeCompare(b.deadline ?? '9999'))
   const proposed: CalendarBlock[] = []
@@ -44,6 +44,12 @@ export function makeAllocationDrafts({ blocks, commitments, weekStart, startHour
     }
   }
   return proposed
+}
+
+export function makeCatchUpDrafts(input: Omit<AllocationInput, 'explicitMinutesByCommitment' | 'request'>): CalendarBlock[] {
+  const missed: Record<string, number> = {}
+  input.blocks.filter((block) => (block.type === 'allocation' || block.type === 'buffer') && block.commitmentId).forEach((block) => { const shortfall = Math.max(0, duration(block) - (block.actualMinutes ?? 0)); if (shortfall && block.commitmentId) missed[block.commitmentId] = (missed[block.commitmentId] ?? 0) + shortfall })
+  return makeAllocationDrafts({ ...input, explicitMinutesByCommitment: missed })
 }
 
 const overlaps = (blocks: CalendarBlock[], day: number, start: number, end: number) => blocks.some((block) => block.day === day && start < block.end && end > block.start)
