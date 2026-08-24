@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useMemo, useState } from 'react'
-import { seededData, STORAGE_KEY, timetableForWeek, type CalendarBlock, type Commitment, type PlannerData, type RepeatType } from './planner-data'
+import { defaultRoutineDefaults, seededData, STORAGE_KEY, timetableForWeek, type CalendarBlock, type Commitment, type PlannerData, type RepeatType, type RoutineDefaults } from './planner-data'
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const CALENDAR_START = 6
@@ -12,6 +12,8 @@ const ACTIVE_WEEK_KEY = 'weekcraft-active-week'
 const TIME_OPTIONS = Array.from({ length: 129 }, (_, index) => index / 4)
 type BlockDraft = Omit<CalendarBlock, 'id'> & { id?: string }
 type CommitmentDraft = Omit<Commitment, 'id'> & { id?: string }
+type SeriesScope = 'one' | 'following' | 'all'
+type SeriesAction = { block: CalendarBlock; operation: 'edit' | 'delete' }
 
 function loadData(): PlannerData {
   try { const saved = localStorage.getItem(STORAGE_KEY); return saved ? JSON.parse(saved) as PlannerData : seededData } catch { return seededData }
@@ -35,9 +37,13 @@ function App() {
   const [draggedId, setDraggedId] = useState<string | null>(null)
   const [draggedCommitmentId, setDraggedCommitmentId] = useState<string | null>(null)
   const [dragPreview, setDragPreview] = useState<CalendarBlock | null>(null)
+  const [contextMenu, setContextMenu] = useState<{ block: CalendarBlock; x: number; y: number } | null>(null)
+  const [seriesAction, setSeriesAction] = useState<SeriesAction | null>(null)
+  const [recurrenceEditScope, setRecurrenceEditScope] = useState<SeriesScope | null>(null)
   const [resize, setResize] = useState<{ id: string; top: number; height: number } | null>(null)
   const [commitmentDraft, setCommitmentDraft] = useState<CommitmentDraft | null>(null)
   const [targetEditorOpen, setTargetEditorOpen] = useState(false)
+  const [routineDraft, setRoutineDraft] = useState<RoutineDefaults | null>(null)
   useEffect(() => { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)) }, [data])
   useEffect(() => { localStorage.setItem(ACTIVE_WEEK_KEY, activeWeek) }, [activeWeek])
   const isCurrentWeek = (block: CalendarBlock) => (block.weekStart ?? DEFAULT_WEEK) === activeWeek
@@ -46,13 +52,14 @@ function App() {
   }, [activeWeek])
   const currentBlocks = useMemo(() => {
     const oneOffBlocks = data.blocks.filter(isCurrentWeek)
-    const recurring = (data.recurringBlocks ?? []).filter((block) => (block.weekStart ?? DEFAULT_WEEK) <= activeWeek).flatMap((block) => {
+    const recurring = (data.recurringBlocks ?? []).filter((block) => (block.weekStart ?? DEFAULT_WEEK) <= activeWeek && (!block.untilWeek || activeWeek <= block.untilWeek)).flatMap((block) => {
       const days = block.repeat === 'daily' ? [0, 1, 2, 3, 4, 5, 6] : block.repeat === 'weekdays' ? [0, 1, 2, 3, 4] : [block.day]
-      return days.map((day) => ({ ...block, id: `${block.id}:${activeWeek}:${day}`, day, recurrenceTemplateId: block.id }))
+      return days.filter((day) => !block.excludedOccurrences?.includes(`${activeWeek}:${day}`)).map((day) => ({ ...block, id: `${block.id}:${activeWeek}:${day}`, day, recurrenceTemplateId: block.id }))
     })
     return [...oneOffBlocks, ...recurring]
   }, [data.blocks, data.recurringBlocks, activeWeek])
   const currentWeekDates = useMemo(() => weekDates(activeWeek), [activeWeek])
+  const routineDefaults = data.routineDefaults ?? defaultRoutineDefaults
   const summary = useMemo(() => {
     const sum = (types: string[]) => currentBlocks.filter((block) => types.includes(block.type)).reduce((total, block) => total + blockMinutes(block), 0)
     const fixed = sum(['fixed']), flexible = sum(['allocation', 'buffer']), personal = sum(['personal'])
@@ -71,13 +78,13 @@ function App() {
   const addRoutine = (kind: 'sleep' | 'lunch' | 'dinner' | 'commute') => {
     const templates: Record<typeof kind, Omit<CalendarBlock, 'id'>[]> = {
       sleep: [{ title: 'Sleep', type: 'personal', day: 0, start: 23, end: 31, repeat: 'daily' }],
-      lunch: [{ title: 'Lunch', type: 'personal', day: 0, start: 12, end: 13, repeat: 'daily' }],
-      dinner: [{ title: 'Dinner', type: 'personal', day: 0, start: 19, end: 20, repeat: 'daily' }],
-      commute: [{ title: 'Commute', type: 'personal', day: 0, start: 8, end: 8.5, repeat: 'weekdays' }, { title: 'Commute', type: 'personal', day: 0, start: 17, end: 17.5, repeat: 'weekdays' }],
+      lunch: [{ title: 'Lunch', type: 'personal', day: 0, start: routineDefaults.lunchStart, end: routineDefaults.lunchEnd, repeat: 'daily' }],
+      dinner: [{ title: 'Dinner', type: 'personal', day: 0, start: routineDefaults.dinnerStart, end: routineDefaults.dinnerEnd, repeat: 'daily' }],
+      commute: [{ title: 'Commute', type: 'personal', day: 0, start: routineDefaults.commuteMorningStart, end: routineDefaults.commuteMorningEnd, repeat: 'weekdays' }, { title: 'Commute', type: 'personal', day: 0, start: routineDefaults.commuteEveningStart, end: routineDefaults.commuteEveningEnd, repeat: 'weekdays' }],
     }
     setData((current) => ({ ...current, recurringBlocks: [...(current.recurringBlocks ?? []), ...templates[kind].filter((template) => !(current.recurringBlocks ?? []).some((block) => block.title === template.title && block.start === template.start && block.end === template.end && block.repeat === template.repeat)).map((template) => ({ ...template, id: crypto.randomUUID(), weekStart: activeWeek }))] }))
   }
-  const openBlock = (block?: CalendarBlock, day = activeDay) => setDraft(block ? { ...block } : newDraft(day))
+  const openBlock = (block?: CalendarBlock, day = activeDay) => block?.recurrenceTemplateId ? setSeriesAction({ block, operation: 'edit' }) : setDraft(block ? { ...block } : newDraft(day))
   const overlaps = (candidate: CalendarBlock) => currentBlocks.some((block) => block.id !== candidate.id && block.day === candidate.day && candidate.start < block.end && candidate.end > block.start)
   const persistCandidate = (candidate: CalendarBlock) => {
     if (overlaps(candidate) && !window.confirm('This block overlaps an existing event. Keep the overlap?')) return false
@@ -87,6 +94,21 @@ function App() {
   const saveBlock = () => {
     if (!draft || !draft.title.trim() || draft.end <= draft.start) return
     const next = { ...draft, id: draft.id ?? crypto.randomUUID(), title: draft.title.trim(), weekStart: activeWeek } as CalendarBlock
+    if (next.recurrenceTemplateId && recurrenceEditScope) {
+      const templateId = next.recurrenceTemplateId
+      const occurrenceKey = `${activeWeek}:${next.day}`
+      setData((current) => {
+        const templates = current.recurringBlocks ?? []
+        const template = templates.find((block) => block.id === templateId)
+        if (!template) return current
+        if (recurrenceEditScope === 'all') return { ...current, recurringBlocks: templates.map((block) => block.id === templateId ? { ...next, id: templateId, weekStart: template.weekStart, untilWeek: template.untilWeek, excludedOccurrences: template.excludedOccurrences, recurrenceTemplateId: undefined } : block) }
+        if (recurrenceEditScope === 'following') return { ...current, recurringBlocks: [...templates.map((block) => block.id === templateId ? { ...block, untilWeek: addDays(activeWeek, -7) } : block), { ...next, id: crypto.randomUUID(), weekStart: activeWeek, recurrenceTemplateId: undefined, excludedOccurrences: [] }] }
+        return { ...current, recurringBlocks: templates.map((block) => block.id === templateId ? { ...block, excludedOccurrences: [...(block.excludedOccurrences ?? []), occurrenceKey] } : block), blocks: [...current.blocks, { ...next, id: crypto.randomUUID(), weekStart: activeWeek, repeat: 'none', recurrenceTemplateId: undefined }] }
+      })
+      setDraft(null)
+      setRecurrenceEditScope(null)
+      return
+    }
     if (next.repeat && next.repeat !== 'none' && !next.recurrenceTemplateId) {
       if (overlaps(next) && !window.confirm('This block overlaps an existing event. Keep the overlap?')) return
       setData((current) => ({ ...current, recurringBlocks: [...(current.recurringBlocks ?? []), next] }))
@@ -97,6 +119,33 @@ function App() {
     if (draft?.recurrenceTemplateId && !draft.locked && window.confirm(`Delete the entire recurring series “${draft.title}”?`)) setData((current) => ({ ...current, recurringBlocks: (current.recurringBlocks ?? []).filter((block) => block.id !== draft.recurrenceTemplateId) }))
     else if (draft?.id && !draft.locked && window.confirm(`Delete “${draft.title}”?`)) setData((current) => ({ ...current, blocks: current.blocks.filter((block) => block.id !== draft.id) }))
     setDraft(null)
+  }
+  const deleteContextBlock = () => {
+    const block = contextMenu?.block
+    if (!block || block.locked) return
+    if (block.recurrenceTemplateId) {
+      if (window.confirm(`Delete the entire recurring series “${block.title}”?`)) setData((current) => ({ ...current, recurringBlocks: (current.recurringBlocks ?? []).filter((item) => item.id !== block.recurrenceTemplateId) }))
+    } else if (window.confirm(`Delete “${block.title}”?`)) setData((current) => ({ ...current, blocks: current.blocks.filter((item) => item.id !== block.id) }))
+    setContextMenu(null)
+  }
+  const chooseSeriesAction = (scope: SeriesScope) => {
+    const action = seriesAction
+    if (!action?.block.recurrenceTemplateId) return
+    const templateId = action.block.recurrenceTemplateId
+    if (action.operation === 'edit') {
+      setRecurrenceEditScope(scope)
+      setDraft({ ...action.block })
+      setSeriesAction(null)
+      return
+    }
+    const occurrenceKey = `${activeWeek}:${action.block.day}`
+    setData((current) => {
+      const templates = current.recurringBlocks ?? []
+      if (scope === 'all') return { ...current, recurringBlocks: templates.filter((block) => block.id !== templateId) }
+      if (scope === 'following') return { ...current, recurringBlocks: templates.map((block) => block.id === templateId ? { ...block, untilWeek: addDays(activeWeek, -7) } : block) }
+      return { ...current, recurringBlocks: templates.map((block) => block.id === templateId ? { ...block, excludedOccurrences: [...(block.excludedOccurrences ?? []), occurrenceKey] } : block) }
+    })
+    setSeriesAction(null)
   }
   const saveCommitment = () => {
     if (!commitmentDraft?.name.trim() || commitmentDraft.targetMinutes < 0) return
@@ -166,13 +215,13 @@ function App() {
         <div className="calendar-wrap"><div className="calendar-head"><div className="time-spacer" />{DAYS.map((day, index) => <button className={`day-head ${activeDay === index ? 'active' : ''}`} onClick={() => setActiveDay(index)} key={day}><span>{day}</span><b>{dayNumber(currentWeekDates[index])}</b></button>)}</div><div className="overnight-row"><span>Overnight</span>{DAYS.map((day, index) => <div key={day}>{currentBlocks.filter((block) => block.day === index && block.end > CALENDAR_END).map((block) => <button key={block.id} onClick={() => openBlock(block)}>{block.title} · {hours(blockMinutes(block))}</button>)}</div>)}</div>
           <div className="calendar-body"><div className="time-axis">{HOURS.map((hour) => <span key={hour}>{String(hour).padStart(2, '0')}:00</span>)}</div><div className="day-columns">{DAYS.map((day, dayIndex) => <div className={`day-column ${draggedId || draggedCommitmentId ? 'drop-target' : ''}`} onDoubleClick={() => openBlock(undefined, dayIndex)} onDragOver={(event) => previewDrop(event, dayIndex)} onDrop={(event) => completeDrop(event, dayIndex)} key={day}>{HOURS.map((hour) => <div className="hour-line" key={hour} />)}{dragPreview?.day === dayIndex && (() => { const commitment = commitmentFor(dragPreview.commitmentId), top = ((dragPreview.start - CALENDAR_START) / HOURS.length) * 100, height = ((dragPreview.end - dragPreview.start) / HOURS.length) * 100; return <motion.div initial={{ opacity: 0, scale: .98 }} animate={{ opacity: 1, scale: 1 }} className="calendar-block drag-preview" style={{ top: `${top}%`, height: `${height}%`, '--block-color': commitment?.color ?? '#8d8a79' } as React.CSSProperties}><strong>{dragPreview.title}</strong><span>{formatTime(dragPreview.start)} – {formatTime(dragPreview.end)}</span></motion.div> })()}{currentBlocks.filter((block) => block.day === dayIndex && block.start < CALENDAR_END).map((block) => {
             const commitment = commitmentFor(block.commitmentId), top = ((block.start - CALENDAR_START) / HOURS.length) * 100, height = ((block.end - block.start) / HOURS.length) * 100
-            return <motion.article layout draggable={!block.locked} onDragStart={() => { setDraggedCommitmentId(null); setDraggedId(block.id) }} onDragEnd={() => { setDraggedId(null); setDragPreview(null) }} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ type: 'spring', stiffness: 320, damping: 26 }} className={`calendar-block ${block.type} ${block.locked ? 'is-locked' : ''} ${draggedId === block.id ? 'is-dragging' : ''}`} onClick={(event) => { event.stopPropagation(); openBlock(block) }} style={{ top: `${top}%`, height: `${height}%`, '--block-color': commitment?.color ?? '#8d8a79' } as React.CSSProperties} key={block.id}><strong>{block.title}</strong><span>{formatTime(block.start)} – {formatTime(block.end)} {block.locked ? '· 🔒' : ''}</span>{!block.locked && <button className="resize-handle" aria-label={`Resize ${block.title}`} onPointerDown={(event) => { event.stopPropagation(); const parent = event.currentTarget.parentElement?.parentElement; if (parent) setResize({ id: block.id, top: parent.getBoundingClientRect().top, height: parent.getBoundingClientRect().height }) }} />}</motion.article>
+            return <motion.article layout draggable={!block.locked} onDragStart={() => { setDraggedCommitmentId(null); setDraggedId(block.id) }} onDragEnd={() => { setDraggedId(null); setDragPreview(null) }} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ type: 'spring', stiffness: 320, damping: 26 }} className={`calendar-block ${block.type} ${block.locked ? 'is-locked' : ''} ${draggedId === block.id ? 'is-dragging' : ''}`} onClick={(event) => { event.stopPropagation(); openBlock(block) }} onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); setContextMenu({ block, x: event.clientX, y: event.clientY }) }} style={{ top: `${top}%`, height: `${height}%`, '--block-color': commitment?.color ?? '#8d8a79' } as React.CSSProperties} key={block.id}><strong>{block.title}</strong><span>{formatTime(block.start)} – {formatTime(block.end)} {block.locked ? '· 🔒' : ''}</span>{!block.locked && <button className="resize-handle" aria-label={`Resize ${block.title}`} onPointerDown={(event) => { event.stopPropagation(); const parent = event.currentTarget.parentElement?.parentElement; if (parent) setResize({ id: block.id, top: parent.getBoundingClientRect().top, height: parent.getBoundingClientRect().height }) }} />}</motion.article>
           })}</div>)}</div></div>
         </div>
       </div>
       <aside className="sidebar">
         <section className="focus-card"><div className="focus-icon">✦</div><div><p className="eyebrow">WEEKLY RHYTHM</p><h2>{hours(summary.planned)} planned</h2><p>{hours(summary.free)} remains open. You have room to breathe.</p></div></section>
-        <section className="routine-card"><p className="eyebrow">RECURRING BASICS</p><h2>Set the frame of your week</h2><div><button onClick={() => addRoutine('sleep')}>☾ Sleep</button><button onClick={() => addRoutine('lunch')}>⌁ Lunch</button><button onClick={() => addRoutine('dinner')}>☼ Dinner</button><button onClick={() => addRoutine('commute')}>↔ Commute</button></div></section>
+        <section className="routine-card"><div className="routine-head"><div><p className="eyebrow">RECURRING BASICS</p><h2>Set the frame of your week</h2></div><button className="configure-button" onClick={() => setRoutineDraft({ ...routineDefaults })}>Configure</button></div><div><button onClick={() => addRoutine('sleep')}>☾ Sleep</button><button onClick={() => addRoutine('lunch')}>⌁ Lunch</button><button onClick={() => addRoutine('dinner')}>☼ Dinner</button><button onClick={() => addRoutine('commute')}>↔ Commute</button></div></section>
         <section className="commitments-card"><div className="card-title"><div><p className="eyebrow">COMMITMENTS</p><h2>Target progress</h2></div><div className="commitment-actions"><button className="small-button" onClick={() => setTargetEditorOpen(true)}>Set all</button><button className="icon-button" onClick={() => setCommitmentDraft(newCommitment())} aria-label="Add commitment">＋</button></div></div><div className="commitment-list">{data.commitments.map((commitment) => {
           const allocated = scheduled(commitment), fixed = fixedFor(commitment), remaining = commitment.targetMinutes - allocated, progress = Math.min(100, (allocated / commitment.targetMinutes) * 100)
           return <motion.button layout draggable onDragStart={() => { setDraggedId(null); setDraggedCommitmentId(commitment.id) }} onDragEnd={() => { setDraggedCommitmentId(null); setDragPreview(null) }} className={`commitment ${remaining < 0 ? 'over-target' : ''} ${draggedCommitmentId === commitment.id ? 'is-dragging' : ''}`} onClick={() => setCommitmentDraft({ ...commitment })} key={commitment.id}><div className="commitment-line"><span className="color-dot" style={{ background: commitment.color }} /><strong>{commitment.name}</strong><span className="drag-hint" title="Drag to calendar">⋮⋮</span><span className="target-label">{hours(allocated)} / {hours(commitment.targetMinutes)}</span></div><div className="progress-track"><span style={{ width: `${progress}%`, background: commitment.color }} /></div><div className="commitment-meta"><span>{remaining >= 0 ? `${hours(remaining)} to allocate` : `⚠ ${hours(Math.abs(remaining))} over target`}</span>{fixed > 0 && <span>{hours(fixed)} fixed</span>}</div></motion.button>
@@ -180,7 +229,7 @@ function App() {
         <section className="tip-card"><span>⌁</span><p><strong>Start small.</strong> Add your recurring basics first, then protect the work that needs deep focus.</p></section>
       </aside>
     </section>
-    <AnimatePresence>{draft && <BlockEditor draft={draft} commitments={data.commitments} onChange={setDraft} onClose={() => setDraft(null)} onSave={saveBlock} onDelete={deleteBlock} />}{commitmentDraft && <CommitmentEditor draft={commitmentDraft} onChange={setCommitmentDraft} onClose={() => setCommitmentDraft(null)} onSave={saveCommitment} onDelete={deleteCommitment} />}{targetEditorOpen && <TargetEditor commitments={data.commitments} onChange={updateTarget} onClose={() => setTargetEditorOpen(false)} />}</AnimatePresence>
+    <AnimatePresence>{draft && <BlockEditor draft={draft} commitments={data.commitments} onChange={setDraft} onClose={() => setDraft(null)} onSave={saveBlock} onDelete={deleteBlock} />}{commitmentDraft && <CommitmentEditor draft={commitmentDraft} onChange={setCommitmentDraft} onClose={() => setCommitmentDraft(null)} onSave={saveCommitment} onDelete={deleteCommitment} />}{targetEditorOpen && <TargetEditor commitments={data.commitments} onChange={updateTarget} onClose={() => setTargetEditorOpen(false)} />}{routineDraft && <RoutineEditor draft={routineDraft} onChange={setRoutineDraft} onClose={() => setRoutineDraft(null)} onSave={() => { setData((current) => ({ ...current, routineDefaults: routineDraft })); setRoutineDraft(null) }} />}{seriesAction && <SeriesActionDialog action={seriesAction} onChoose={chooseSeriesAction} onClose={() => setSeriesAction(null)} />}{contextMenu && <motion.menu className="context-menu" initial={{ opacity: 0, scale: .96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: .96 }} style={{ left: Math.min(contextMenu.x, window.innerWidth - 190), top: Math.min(contextMenu.y, window.innerHeight - 155) }}><button onClick={() => { openBlock(contextMenu.block); setContextMenu(null) }}>Edit block</button><button onClick={() => { persistCandidate({ ...contextMenu.block, locked: !contextMenu.block.locked }); setContextMenu(null) }}>{contextMenu.block.locked ? 'Unlock block' : 'Lock block'}</button><button className="context-delete" disabled={contextMenu.block.locked} onClick={() => { if (contextMenu.block.recurrenceTemplateId) { setSeriesAction({ block: contextMenu.block, operation: 'delete' }); setContextMenu(null) } else deleteContextBlock() }}>Delete {contextMenu.block.recurrenceTemplateId ? 'series' : 'block'}</button></motion.menu>}</AnimatePresence>
   </main>
 }
 function Stat({ label, value, detail, tone }: { label: string; value: string; detail: string; tone: string }) { return <article className={`stat ${tone}`}><p>{label}</p><strong>{value}</strong><span>{detail}</span></article> }
@@ -212,6 +261,22 @@ function TargetEditor({ commitments, onChange, onClose }: { commitments: Commitm
     <div className="editor-head"><div><p className="eyebrow">WEEKLY WORK TARGETS</p><h2>Set everything at once</h2></div><button type="button" className="close-button" onClick={onClose}>×</button></div><p className="target-intro">These are flexible study/work targets. Fixed classes and meetings remain tracked separately.</p>
     <div className="target-table"><div className="target-table-head"><span>Commitment</span><span>Hours / week</span></div>{commitments.map((commitment) => <div className="target-row" key={commitment.id}><div><span className="color-dot" style={{ background: commitment.color }} /><strong>{commitment.name}</strong><small>{commitment.priority} priority</small></div><label><input aria-label={`${commitment.name} weekly target`} type="number" min="0" step="0.25" value={commitment.targetMinutes / 60} onChange={(event) => onChange(commitment.id, Number(event.target.value) * 60)} /><span>h</span></label></div>)}</div>
     <div className="editor-actions"><span /><button className="primary-button" onClick={onClose}>Done</button></div>
+  </motion.section></motion.div>
+}
+function RoutineEditor({ draft, onChange, onClose, onSave }: { draft: RoutineDefaults; onChange: (draft: RoutineDefaults) => void; onClose: () => void; onSave: () => void }) {
+  const update = (key: keyof RoutineDefaults, value: number) => onChange({ ...draft, [key]: value })
+  const choices = TIME_OPTIONS.filter((time) => time <= 24)
+  const timeSelect = (label: string, key: keyof RoutineDefaults) => <label>{label}<select value={draft[key]} onChange={(event) => update(key, Number(event.target.value))}>{choices.map((time) => <option value={time} key={time}>{formatTime(time % 24)}</option>)}</select></label>
+  return <motion.div className="modal-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onMouseDown={onClose}><motion.section className="block-editor" initial={{ opacity: 0, y: 18, scale: .98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 12, scale: .98 }} onMouseDown={(event) => event.stopPropagation()}>
+    <div className="editor-head"><div><p className="eyebrow">ROUTINE DEFAULTS</p><h2>Set routine times</h2></div><button type="button" className="close-button" onClick={onClose}>×</button></div><p className="target-intro">These defaults are used the next time you add a Lunch, Dinner, or Commute recurring series.</p>
+    <div className="routine-settings"><h3>Lunch</h3><div className="field-grid">{timeSelect('Start', 'lunchStart')}{timeSelect('End', 'lunchEnd')}</div><h3>Dinner</h3><div className="field-grid">{timeSelect('Start', 'dinnerStart')}{timeSelect('End', 'dinnerEnd')}</div><h3>Weekday commute</h3><div className="field-grid">{timeSelect('Morning start', 'commuteMorningStart')}{timeSelect('Morning end', 'commuteMorningEnd')}{timeSelect('Evening start', 'commuteEveningStart')}{timeSelect('Evening end', 'commuteEveningEnd')}</div></div>
+    <div className="editor-actions"><span /><button type="button" className="ghost-button" onClick={onClose}>Cancel</button><button className="primary-button" onClick={onSave}>Save defaults</button></div>
+  </motion.section></motion.div>
+}
+function SeriesActionDialog({ action, onChoose, onClose }: { action: SeriesAction; onChoose: (scope: SeriesScope) => void; onClose: () => void }) {
+  const verb = action.operation === 'edit' ? 'Edit' : 'Delete'
+  return <motion.div className="modal-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onMouseDown={onClose}><motion.section className="block-editor series-dialog" initial={{ opacity: 0, y: 18, scale: .98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 12, scale: .98 }} onMouseDown={(event) => event.stopPropagation()}>
+    <div className="editor-head"><div><p className="eyebrow">RECURRING EVENT</p><h2>{verb} recurring block</h2></div><button type="button" className="close-button" onClick={onClose}>×</button></div><p className="target-intro">Choose how broadly to apply this change to <strong>{action.block.title}</strong>.</p><div className="series-options"><button onClick={() => onChoose('one')}><strong>{verb} this event only</strong><span>Keep every other occurrence unchanged.</span></button><button onClick={() => onChoose('following')}><strong>{verb} this and following</strong><span>Apply the change from this week onward.</span></button><button onClick={() => onChoose('all')}><strong>{verb} all events</strong><span>Apply the change to the complete series.</span></button></div><div className="editor-actions"><span /><button type="button" className="ghost-button" onClick={onClose}>Cancel</button></div>
   </motion.section></motion.div>
 }
 export default App
