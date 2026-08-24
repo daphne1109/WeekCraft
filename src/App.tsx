@@ -50,6 +50,8 @@ function App() {
   const [seriesAction, setSeriesAction] = useState<SeriesAction | null>(null)
   const [recurrenceEditScope, setRecurrenceEditScope] = useState<SeriesScope | null>(null)
   const suppressPostDragClick = useRef(false)
+  const importInput = useRef<HTMLInputElement>(null)
+  const [calendarFilterId, setCalendarFilterId] = useState('all')
   const [resize, setResize] = useState<{ id: string; top: number; height: number; edge: 'start' | 'end' } | null>(null)
   const [resizePreview, setResizePreview] = useState<CalendarBlock | null>(null)
   const [commitmentDraft, setCommitmentDraft] = useState<CommitmentDraft | null>(null)
@@ -70,6 +72,7 @@ function App() {
     return [...oneOffBlocks, ...recurring]
   }, [data.blocks, data.recurringBlocks, activeWeek])
   const currentWeekDates = useMemo(() => weekDates(activeWeek), [activeWeek])
+  const calendarBlocks = useMemo(() => currentBlocks.filter((block) => calendarFilterId === 'all' || block.commitmentId === calendarFilterId), [currentBlocks, calendarFilterId])
   const routineDefaults = data.routineDefaults ?? defaultRoutineDefaults
   const summary = useMemo(() => {
     const sum = (types: string[]) => currentBlocks.filter((block) => types.includes(block.type)).reduce((total, block) => total + blockMinutes(block), 0)
@@ -85,6 +88,33 @@ function App() {
   const loadTimetable = () => {
     if (!window.confirm('Replace current fixed timetable blocks with the timetable from your Week 36 screenshot? Flexible blocks will be kept.')) return
     setData((current) => ({ ...current, blocks: [...current.blocks.filter((block) => !isCurrentWeek(block) || block.type !== 'fixed'), ...timetableForWeek(activeWeek)] }))
+  }
+  const exportPlanner = () => {
+    const payload = JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), activeWeek, planner: data }, null, 2)
+    const url = URL.createObjectURL(new Blob([payload], { type: 'application/json' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `weekcraft-backup-${activeWeek}.json`
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+  const importPlanner = (file?: File) => {
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result)) as unknown
+        const envelope = parsed as { activeWeek?: string; planner?: PlannerData }
+        const imported = envelope.planner ?? parsed as PlannerData
+        if (!Array.isArray(imported.commitments) || !Array.isArray(imported.blocks)) throw new Error('Invalid Weekcraft backup')
+        if (window.confirm('Replace the current local planner with this imported backup?')) {
+          setData(imported)
+          setActiveWeek(envelope.activeWeek ?? DEFAULT_WEEK)
+          setCalendarFilterId('all')
+        }
+      } catch { window.alert('That file is not a valid Weekcraft JSON backup.') }
+    }
+    reader.readAsText(file)
   }
   const addRoutine = (kind: 'sleep' | 'lunch' | 'dinner' | 'commute') => {
     const templates: Record<typeof kind, Omit<CalendarBlock, 'id'>[]> = {
@@ -238,17 +268,17 @@ function App() {
     </header>
     <section className="intro-row">
       <div><p className="eyebrow">YOUR WEEK, AT A GLANCE</p><h1>Make room for what matters.</h1><p className="subtitle">Your fixed commitments are in. Now place your energy with intention.</p></div>
-      <div className="intro-actions"><button className="ghost-button" onClick={clearSchedule}>Clear blocks</button><button className="ghost-button" onClick={resetPlanner}>↻ Reset example</button><button className="ghost-button" onClick={loadTimetable}>↓ Load timetable</button><button className="primary-button" onClick={() => openBlock()}>＋ Add block</button></div>
+      <div className="intro-actions"><button className="ghost-button" onClick={exportPlanner}>Export JSON</button><button className="ghost-button" onClick={() => importInput.current?.click()}>Import JSON</button><input ref={importInput} className="visually-hidden" type="file" accept="application/json,.json" onChange={(event) => { importPlanner(event.target.files?.[0]); event.target.value = '' }} /><button className="ghost-button" onClick={clearSchedule}>Clear blocks</button><button className="ghost-button" onClick={resetPlanner}>↻ Reset example</button><button className="ghost-button" onClick={loadTimetable}>↓ Load timetable</button><button className="primary-button" onClick={() => openBlock()}>＋ Add block</button></div>
     </section>
     <section className="stat-row" aria-label="Weekly totals">
       <Stat label="Fixed time" value={hours(summary.fixed)} detail="Classes & meetings" tone="blue" /><Stat label="Flexible time" value={hours(summary.flexible)} detail="Study, work & buffer" tone="coral" /><Stat label="Personal time" value={hours(summary.personal)} detail="Meals & routines" tone="lavender" /><Stat label="Free time" value={hours(summary.free)} detail="Still open this week" tone="sage" />
     </section>
     <section className="planner-layout">
       <div className="calendar-card">
-        <div className="calendar-toolbar"><div><h2>Weekly plan</h2><span>Asia/Singapore · 15-minute blocks</span></div><div className="legend"><i className="fixed-dot" /> Fixed <i className="flex-dot" /> Flexible <i className="personal-dot" /> Personal</div></div>
+        <div className="calendar-toolbar"><div><h2>Weekly plan</h2><span>Asia/Singapore · 15-minute blocks</span></div><div className="calendar-tools"><label className="filter-control">Show<select value={calendarFilterId} onChange={(event) => setCalendarFilterId(event.target.value)}><option value="all">All items</option>{data.commitments.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label><div className="legend"><i className="fixed-dot" /> Fixed <i className="flex-dot" /> Flexible <i className="personal-dot" /> Personal</div></div></div>
         <button className="floating-add" onClick={() => openBlock()} aria-label="Add a calendar block">＋ <span>Add time</span></button>
-        <div className="calendar-wrap"><div className="calendar-head"><div className="time-spacer" />{DAYS.map((day, index) => <button className={`day-head ${activeDay === index ? 'active' : ''}`} onClick={() => setActiveDay(index)} key={day}><span>{day}</span><b>{dayNumber(currentWeekDates[index])}</b></button>)}</div><div className="overnight-row"><span>Overnight</span>{DAYS.map((day, index) => <div key={day}>{currentBlocks.filter((block) => block.day === index && block.end > CALENDAR_END).map((block) => <button key={block.id} onClick={() => openBlock(block)}>{block.title} · {hours(blockMinutes(block))}</button>)}</div>)}</div>
-          <div className="calendar-body"><div className="time-axis">{HOURS.map((hour) => <span key={hour}>{String(hour).padStart(2, '0')}:00</span>)}</div><div className="day-columns">{DAYS.map((day, dayIndex) => <div className={`day-column ${draggedId || draggedCommitmentId ? 'drop-target' : ''}`} onDoubleClick={() => openBlock(undefined, dayIndex)} onDragOver={(event) => previewDrop(event, dayIndex)} onDrop={(event) => completeDrop(event, dayIndex)} key={day}>{HOURS.map((hour) => <div className="hour-line" key={hour} />)}{placementPreview?.day === dayIndex && (() => { const commitment = commitmentFor(placementPreview.commitmentId), top = ((placementPreview.start - CALENDAR_START) / HOURS.length) * 100, height = ((placementPreview.end - placementPreview.start) / HOURS.length) * 100; return <motion.div initial={{ opacity: 0, scale: .98 }} animate={{ opacity: 1, scale: 1 }} className="calendar-block drag-preview" style={{ top: `${top}%`, height: `${height}%`, '--block-color': commitment?.color ?? '#8d8a79' } as React.CSSProperties}><strong>{placementPreview.title}</strong><span>{formatTime(placementPreview.start)} – {formatTime(placementPreview.end)}</span></motion.div> })()}{arrangeOverlaps(currentBlocks.filter((block) => block.day === dayIndex && block.start < CALENDAR_END)).map(({ block, lane, lanes }) => {
+        <div className="calendar-wrap"><div className="calendar-head"><div className="time-spacer" />{DAYS.map((day, index) => <button className={`day-head ${activeDay === index ? 'active' : ''}`} onClick={() => setActiveDay(index)} key={day}><span>{day}</span><b>{dayNumber(currentWeekDates[index])}</b></button>)}</div><div className="overnight-row"><span>Overnight</span>{DAYS.map((day, index) => <div key={day}>{calendarBlocks.filter((block) => block.day === index && block.end > CALENDAR_END).map((block) => <button key={block.id} onClick={() => openBlock(block)}>{block.title} · {hours(blockMinutes(block))}</button>)}</div>)}</div>
+          <div className="calendar-body"><div className="time-axis">{HOURS.map((hour) => <span key={hour}>{String(hour).padStart(2, '0')}:00</span>)}</div><div className="day-columns">{DAYS.map((day, dayIndex) => <div className={`day-column ${draggedId || draggedCommitmentId ? 'drop-target' : ''}`} onDoubleClick={() => openBlock(undefined, dayIndex)} onDragOver={(event) => previewDrop(event, dayIndex)} onDrop={(event) => completeDrop(event, dayIndex)} key={day}>{HOURS.map((hour) => <div className="hour-line" key={hour} />)}{placementPreview?.day === dayIndex && (() => { const commitment = commitmentFor(placementPreview.commitmentId), top = ((placementPreview.start - CALENDAR_START) / HOURS.length) * 100, height = ((placementPreview.end - placementPreview.start) / HOURS.length) * 100; return <motion.div initial={{ opacity: 0, scale: .98 }} animate={{ opacity: 1, scale: 1 }} className="calendar-block drag-preview" style={{ top: `${top}%`, height: `${height}%`, '--block-color': commitment?.color ?? '#8d8a79' } as React.CSSProperties}><strong>{placementPreview.title}</strong><span>{formatTime(placementPreview.start)} – {formatTime(placementPreview.end)}</span></motion.div> })()}{arrangeOverlaps(calendarBlocks.filter((block) => block.day === dayIndex && block.start < CALENDAR_END)).map(({ block, lane, lanes }) => {
             const commitment = commitmentFor(block.commitmentId), top = ((block.start - CALENDAR_START) / HOURS.length) * 100, height = ((block.end - block.start) / HOURS.length) * 100
             return <motion.article layout draggable={!block.locked && resize?.id !== block.id} onDragStart={(event) => { if (resize?.id === block.id) { event.preventDefault(); return }; suppressPostDragClick.current = true; setDraggedCommitmentId(null); setDraggedId(block.id) }} onDragEnd={() => { setDraggedId(null); setDragPreview(null); window.setTimeout(() => { suppressPostDragClick.current = false }, 350) }} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ type: 'spring', stiffness: 320, damping: 26 }} className={`calendar-block ${block.type} ${block.locked ? 'is-locked' : ''} ${draggedId === block.id ? 'is-dragging' : ''}`} onClick={(event) => { event.stopPropagation(); if (suppressPostDragClick.current) return; openBlock(block) }} onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); setContextMenu({ block, x: event.clientX, y: event.clientY }) }} style={{ top: `${top}%`, height: `${height}%`, left: `calc(${lane * (100 / lanes)}% + 4px)`, width: `calc(${100 / lanes}% - 8px)`, right: 'auto', '--block-color': commitment?.color ?? '#8d8a79' } as React.CSSProperties} key={block.id}><strong>{block.title}</strong><span>{formatTime(block.start)} – {formatTime(block.end)} {block.locked ? '· 🔒' : ''}</span>{!block.locked && <><button draggable={false} className="resize-handle resize-start" aria-label={`Extend ${block.title} earlier`} onDragStart={(event) => event.preventDefault()} onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); event.currentTarget.setPointerCapture(event.pointerId); const parent = event.currentTarget.parentElement?.parentElement; if (parent) setResize({ id: block.id, top: parent.getBoundingClientRect().top, height: parent.getBoundingClientRect().height, edge: 'start' }) }} /><button draggable={false} className="resize-handle resize-end" aria-label={`Extend ${block.title} later`} onDragStart={(event) => event.preventDefault()} onPointerDown={(event) => { event.preventDefault(); event.stopPropagation(); event.currentTarget.setPointerCapture(event.pointerId); const parent = event.currentTarget.parentElement?.parentElement; if (parent) setResize({ id: block.id, top: parent.getBoundingClientRect().top, height: parent.getBoundingClientRect().height, edge: 'end' }) }} /></>}</motion.article>
           })}</div>)}</div></div>
