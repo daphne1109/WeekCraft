@@ -1,6 +1,6 @@
 export type BlockType = 'fixed' | 'allocation' | 'personal' | 'buffer'
 
-export type Commitment = { id: string; name: string; targetMinutes: number; color: string; priority: 'high' | 'medium' | 'low'; remarks?: string }
+export type Commitment = { id: string; name: string; targetMinutes: number; color: string; priority: 'high' | 'medium' | 'low'; deadline?: string; remarks?: string }
 export type CalendarBlock = { id: string; title: string; commitmentId?: string; type: BlockType; day: number; start: number; end: number; locked?: boolean }
 export type PlannerData = { commitments: Commitment[]; blocks: CalendarBlock[] }
 
