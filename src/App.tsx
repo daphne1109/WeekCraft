@@ -33,6 +33,8 @@ function App() {
   const [activeWeek, setActiveWeek] = useState(() => localStorage.getItem(ACTIVE_WEEK_KEY) ?? DEFAULT_WEEK)
   const [draft, setDraft] = useState<BlockDraft | null>(null)
   const [draggedId, setDraggedId] = useState<string | null>(null)
+  const [draggedCommitmentId, setDraggedCommitmentId] = useState<string | null>(null)
+  const [dragPreview, setDragPreview] = useState<CalendarBlock | null>(null)
   const [resize, setResize] = useState<{ id: string; top: number; height: number } | null>(null)
   const [commitmentDraft, setCommitmentDraft] = useState<CommitmentDraft | null>(null)
   const [targetEditorOpen, setTargetEditorOpen] = useState(false)
@@ -108,15 +110,26 @@ function App() {
     setCommitmentDraft(null)
   }
   const updateTarget = (id: string, targetMinutes: number) => setData((current) => ({ ...current, commitments: current.commitments.map((item) => item.id === id ? { ...item, targetMinutes: Math.max(0, targetMinutes) } : item) }))
-  const moveBlock = (event: React.DragEvent<HTMLDivElement>, day: number) => {
+  const previewDrop = (event: React.DragEvent<HTMLDivElement>, day: number) => {
     event.preventDefault()
     const block = currentBlocks.find((item) => item.id === draggedId)
-    setDraggedId(null)
-    if (!block || block.locked) return
-    const rect = event.currentTarget.getBoundingClientRect(), duration = block.end - block.start
+    const commitment = data.commitments.find((item) => item.id === draggedCommitmentId)
+    if ((!block || block.locked) && !commitment) return
+    const rect = event.currentTarget.getBoundingClientRect(), duration = block ? block.end - block.start : 1
     const raw = CALENDAR_START + ((event.clientY - rect.top) / rect.height) * HOURS.length
     const start = Math.max(CALENDAR_START, Math.min(CALENDAR_END - duration, Math.round(raw * 4) / 4))
-    persistCandidate({ ...block, day, start, end: start + duration })
+    setDragPreview({ id: 'drag-preview', title: block?.title ?? `${commitment?.name} focus`, commitmentId: block?.commitmentId ?? commitment?.id, type: block?.type ?? 'allocation', day, start, end: start + duration })
+  }
+  const completeDrop = (event: React.DragEvent<HTMLDivElement>, day: number) => {
+    event.preventDefault()
+    const block = currentBlocks.find((item) => item.id === draggedId)
+    const commitment = data.commitments.find((item) => item.id === draggedCommitmentId)
+    const preview = dragPreview
+    if (preview && block && !block.locked) persistCandidate({ ...block, day, start: preview.start, end: preview.end })
+    if (preview && !block && commitment) persistCandidate({ id: crypto.randomUUID(), title: `${commitment.name} focus`, commitmentId: commitment.id, type: 'allocation', day, start: preview.start, end: preview.end, weekStart: activeWeek })
+    setDraggedId(null)
+    setDraggedCommitmentId(null)
+    setDragPreview(null)
   }
   useEffect(() => {
     if (!resize) return
@@ -151,9 +164,9 @@ function App() {
         <div className="calendar-toolbar"><div><h2>Weekly plan</h2><span>Asia/Singapore · 15-minute blocks</span></div><div className="legend"><i className="fixed-dot" /> Fixed <i className="flex-dot" /> Flexible <i className="personal-dot" /> Personal</div></div>
         <button className="floating-add" onClick={() => openBlock()} aria-label="Add a calendar block">＋ <span>Add time</span></button>
         <div className="calendar-wrap"><div className="calendar-head"><div className="time-spacer" />{DAYS.map((day, index) => <button className={`day-head ${activeDay === index ? 'active' : ''}`} onClick={() => setActiveDay(index)} key={day}><span>{day}</span><b>{dayNumber(currentWeekDates[index])}</b></button>)}</div><div className="overnight-row"><span>Overnight</span>{DAYS.map((day, index) => <div key={day}>{currentBlocks.filter((block) => block.day === index && block.end > CALENDAR_END).map((block) => <button key={block.id} onClick={() => openBlock(block)}>{block.title} · {hours(blockMinutes(block))}</button>)}</div>)}</div>
-          <div className="calendar-body"><div className="time-axis">{HOURS.map((hour) => <span key={hour}>{String(hour).padStart(2, '0')}:00</span>)}</div><div className="day-columns">{DAYS.map((day, dayIndex) => <div className={`day-column ${draggedId ? 'drop-target' : ''}`} onDoubleClick={() => openBlock(undefined, dayIndex)} onDragOver={(event) => event.preventDefault()} onDrop={(event) => moveBlock(event, dayIndex)} key={day}>{HOURS.map((hour) => <div className="hour-line" key={hour} />)}{currentBlocks.filter((block) => block.day === dayIndex && block.start < CALENDAR_END).map((block) => {
+          <div className="calendar-body"><div className="time-axis">{HOURS.map((hour) => <span key={hour}>{String(hour).padStart(2, '0')}:00</span>)}</div><div className="day-columns">{DAYS.map((day, dayIndex) => <div className={`day-column ${draggedId || draggedCommitmentId ? 'drop-target' : ''}`} onDoubleClick={() => openBlock(undefined, dayIndex)} onDragOver={(event) => previewDrop(event, dayIndex)} onDrop={(event) => completeDrop(event, dayIndex)} key={day}>{HOURS.map((hour) => <div className="hour-line" key={hour} />)}{dragPreview?.day === dayIndex && (() => { const commitment = commitmentFor(dragPreview.commitmentId), top = ((dragPreview.start - CALENDAR_START) / HOURS.length) * 100, height = ((dragPreview.end - dragPreview.start) / HOURS.length) * 100; return <motion.div initial={{ opacity: 0, scale: .98 }} animate={{ opacity: 1, scale: 1 }} className="calendar-block drag-preview" style={{ top: `${top}%`, height: `${height}%`, '--block-color': commitment?.color ?? '#8d8a79' } as React.CSSProperties}><strong>{dragPreview.title}</strong><span>{formatTime(dragPreview.start)} – {formatTime(dragPreview.end)}</span></motion.div> })()}{currentBlocks.filter((block) => block.day === dayIndex && block.start < CALENDAR_END).map((block) => {
             const commitment = commitmentFor(block.commitmentId), top = ((block.start - CALENDAR_START) / HOURS.length) * 100, height = ((block.end - block.start) / HOURS.length) * 100
-            return <motion.article layout draggable={!block.locked} onDragStart={() => setDraggedId(block.id)} onDragEnd={() => setDraggedId(null)} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ type: 'spring', stiffness: 320, damping: 26 }} className={`calendar-block ${block.type} ${block.locked ? 'is-locked' : ''}`} onClick={(event) => { event.stopPropagation(); openBlock(block) }} style={{ top: `${top}%`, height: `${height}%`, '--block-color': commitment?.color ?? '#8d8a79' } as React.CSSProperties} key={block.id}><strong>{block.title}</strong><span>{formatTime(block.start)} – {formatTime(block.end)} {block.locked ? '· 🔒' : ''}</span>{!block.locked && <button className="resize-handle" aria-label={`Resize ${block.title}`} onPointerDown={(event) => { event.stopPropagation(); const parent = event.currentTarget.parentElement?.parentElement; if (parent) setResize({ id: block.id, top: parent.getBoundingClientRect().top, height: parent.getBoundingClientRect().height }) }} />}</motion.article>
+            return <motion.article layout draggable={!block.locked} onDragStart={() => { setDraggedCommitmentId(null); setDraggedId(block.id) }} onDragEnd={() => { setDraggedId(null); setDragPreview(null) }} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ type: 'spring', stiffness: 320, damping: 26 }} className={`calendar-block ${block.type} ${block.locked ? 'is-locked' : ''} ${draggedId === block.id ? 'is-dragging' : ''}`} onClick={(event) => { event.stopPropagation(); openBlock(block) }} style={{ top: `${top}%`, height: `${height}%`, '--block-color': commitment?.color ?? '#8d8a79' } as React.CSSProperties} key={block.id}><strong>{block.title}</strong><span>{formatTime(block.start)} – {formatTime(block.end)} {block.locked ? '· 🔒' : ''}</span>{!block.locked && <button className="resize-handle" aria-label={`Resize ${block.title}`} onPointerDown={(event) => { event.stopPropagation(); const parent = event.currentTarget.parentElement?.parentElement; if (parent) setResize({ id: block.id, top: parent.getBoundingClientRect().top, height: parent.getBoundingClientRect().height }) }} />}</motion.article>
           })}</div>)}</div></div>
         </div>
       </div>
@@ -162,7 +175,7 @@ function App() {
         <section className="routine-card"><p className="eyebrow">RECURRING BASICS</p><h2>Set the frame of your week</h2><div><button onClick={() => addRoutine('sleep')}>☾ Sleep</button><button onClick={() => addRoutine('lunch')}>⌁ Lunch</button><button onClick={() => addRoutine('dinner')}>☼ Dinner</button><button onClick={() => addRoutine('commute')}>↔ Commute</button></div></section>
         <section className="commitments-card"><div className="card-title"><div><p className="eyebrow">COMMITMENTS</p><h2>Target progress</h2></div><div className="commitment-actions"><button className="small-button" onClick={() => setTargetEditorOpen(true)}>Set all</button><button className="icon-button" onClick={() => setCommitmentDraft(newCommitment())} aria-label="Add commitment">＋</button></div></div><div className="commitment-list">{data.commitments.map((commitment) => {
           const allocated = scheduled(commitment), fixed = fixedFor(commitment), remaining = commitment.targetMinutes - allocated, progress = Math.min(100, (allocated / commitment.targetMinutes) * 100)
-          return <motion.button layout className={`commitment ${remaining < 0 ? 'over-target' : ''}`} onClick={() => setCommitmentDraft({ ...commitment })} key={commitment.id}><div className="commitment-line"><span className="color-dot" style={{ background: commitment.color }} /><strong>{commitment.name}</strong><span className="target-label">{hours(allocated)} / {hours(commitment.targetMinutes)}</span></div><div className="progress-track"><span style={{ width: `${progress}%`, background: commitment.color }} /></div><div className="commitment-meta"><span>{remaining >= 0 ? `${hours(remaining)} to allocate` : `⚠ ${hours(Math.abs(remaining))} over target`}</span>{fixed > 0 && <span>{hours(fixed)} fixed</span>}</div></motion.button>
+          return <motion.button layout draggable onDragStart={() => { setDraggedId(null); setDraggedCommitmentId(commitment.id) }} onDragEnd={() => { setDraggedCommitmentId(null); setDragPreview(null) }} className={`commitment ${remaining < 0 ? 'over-target' : ''} ${draggedCommitmentId === commitment.id ? 'is-dragging' : ''}`} onClick={() => setCommitmentDraft({ ...commitment })} key={commitment.id}><div className="commitment-line"><span className="color-dot" style={{ background: commitment.color }} /><strong>{commitment.name}</strong><span className="drag-hint" title="Drag to calendar">⋮⋮</span><span className="target-label">{hours(allocated)} / {hours(commitment.targetMinutes)}</span></div><div className="progress-track"><span style={{ width: `${progress}%`, background: commitment.color }} /></div><div className="commitment-meta"><span>{remaining >= 0 ? `${hours(remaining)} to allocate` : `⚠ ${hours(Math.abs(remaining))} over target`}</span>{fixed > 0 && <span>{hours(fixed)} fixed</span>}</div></motion.button>
         })}</div></section>
         <section className="tip-card"><span>⌁</span><p><strong>Start small.</strong> Add your recurring basics first, then protect the work that needs deep focus.</p></section>
       </aside>
