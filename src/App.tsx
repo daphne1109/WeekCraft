@@ -1,20 +1,25 @@
-import { motion } from 'motion/react'
+import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useMemo, useState } from 'react'
 import { seededData, STORAGE_KEY, type CalendarBlock, type Commitment, type PlannerData } from './planner-data'
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const HOURS = Array.from({ length: 14 }, (_, index) => index + 8)
 const DAY_MINUTES = 24 * 60
+const TIME_OPTIONS = Array.from({ length: 57 }, (_, index) => 8 + index / 4)
+type BlockDraft = Omit<CalendarBlock, 'id'> & { id?: string }
 
 function loadData(): PlannerData {
   try { const saved = localStorage.getItem(STORAGE_KEY); return saved ? JSON.parse(saved) as PlannerData : seededData } catch { return seededData }
 }
 const hours = (minutes: number) => `${minutes / 60}h`
 const blockMinutes = (block: CalendarBlock) => (block.end - block.start) * 60
+const formatTime = (value: number) => `${String(Math.floor(value)).padStart(2, '0')}:${String(Math.round((value % 1) * 60)).padStart(2, '0')}`
+const newDraft = (day: number): BlockDraft => ({ title: '', type: 'allocation', day, start: 9, end: 10 })
 
 function App() {
   const [data, setData] = useState<PlannerData>(loadData)
   const [activeDay, setActiveDay] = useState(0)
+  const [draft, setDraft] = useState<BlockDraft | null>(null)
   useEffect(() => { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)) }, [data])
   const summary = useMemo(() => {
     const sum = (types: string[]) => data.blocks.filter((block) => types.includes(block.type)).reduce((total, block) => total + blockMinutes(block), 0)
@@ -25,6 +30,17 @@ function App() {
   const scheduled = (commitment: Commitment) => data.blocks.filter((block) => block.commitmentId === commitment.id && (block.type === 'allocation' || block.type === 'buffer')).reduce((total, block) => total + blockMinutes(block), 0)
   const fixedFor = (commitment: Commitment) => data.blocks.filter((block) => block.commitmentId === commitment.id && block.type === 'fixed').reduce((total, block) => total + blockMinutes(block), 0)
   const resetPlanner = () => { if (window.confirm('Reset the planner to the seeded Week 36 example?')) setData(seededData) }
+  const openBlock = (block?: CalendarBlock, day = activeDay) => setDraft(block ? { ...block } : newDraft(day))
+  const saveBlock = () => {
+    if (!draft || !draft.title.trim() || draft.end <= draft.start) return
+    const next = { ...draft, id: draft.id ?? crypto.randomUUID(), title: draft.title.trim() } as CalendarBlock
+    setData((current) => ({ ...current, blocks: draft.id ? current.blocks.map((block) => block.id === draft.id ? next : block) : [...current.blocks, next] }))
+    setDraft(null)
+  }
+  const deleteBlock = () => {
+    if (draft?.id && !draft.locked && window.confirm(`Delete “${draft.title}”?`)) setData((current) => ({ ...current, blocks: current.blocks.filter((block) => block.id !== draft.id) }))
+    setDraft(null)
+  }
 
   return <main className="app-shell">
     <header className="topbar">
@@ -34,7 +50,7 @@ function App() {
     </header>
     <section className="intro-row">
       <div><p className="eyebrow">YOUR WEEK, AT A GLANCE</p><h1>Make room for what matters.</h1><p className="subtitle">Your fixed commitments are in. Now place your energy with intention.</p></div>
-      <div className="intro-actions"><button className="ghost-button" onClick={resetPlanner}>↻ Reset example</button><button className="primary-button">＋ Add block</button></div>
+      <div className="intro-actions"><button className="ghost-button" onClick={resetPlanner}>↻ Reset example</button><button className="primary-button" onClick={() => openBlock()}>＋ Add block</button></div>
     </section>
     <section className="stat-row" aria-label="Weekly totals">
       <Stat label="Fixed time" value={hours(summary.fixed)} detail="Classes & meetings" tone="blue" /><Stat label="Flexible time" value={hours(summary.flexible)} detail="Study, work & buffer" tone="coral" /><Stat label="Personal time" value={hours(summary.personal)} detail="Meals & routines" tone="lavender" /><Stat label="Free time" value={hours(summary.free)} detail="Still open this week" tone="sage" />
@@ -43,9 +59,9 @@ function App() {
       <div className="calendar-card">
         <div className="calendar-toolbar"><div><h2>Weekly plan</h2><span>Asia/Singapore · 15-minute blocks</span></div><div className="legend"><i className="fixed-dot" /> Fixed <i className="flex-dot" /> Flexible <i className="personal-dot" /> Personal</div></div>
         <div className="calendar-wrap"><div className="calendar-head"><div className="time-spacer" />{DAYS.map((day, index) => <button className={`day-head ${activeDay === index ? 'active' : ''}`} onClick={() => setActiveDay(index)} key={day}><span>{day}</span><b>{31 + index}</b></button>)}</div>
-          <div className="calendar-body"><div className="time-axis">{HOURS.map((hour) => <span key={hour}>{String(hour).padStart(2, '0')}:00</span>)}</div><div className="day-columns">{DAYS.map((day, dayIndex) => <div className="day-column" key={day}>{HOURS.map((hour) => <div className="hour-line" key={hour} />)}{data.blocks.filter((block) => block.day === dayIndex).map((block) => {
+          <div className="calendar-body"><div className="time-axis">{HOURS.map((hour) => <span key={hour}>{String(hour).padStart(2, '0')}:00</span>)}</div><div className="day-columns">{DAYS.map((day, dayIndex) => <div className="day-column" onDoubleClick={() => openBlock(undefined, dayIndex)} key={day}>{HOURS.map((hour) => <div className="hour-line" key={hour} />)}{data.blocks.filter((block) => block.day === dayIndex).map((block) => {
             const commitment = commitmentFor(block.commitmentId), top = ((block.start - 8) / HOURS.length) * 100, height = ((block.end - block.start) / HOURS.length) * 100
-            return <motion.article layout initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ type: 'spring', stiffness: 320, damping: 26 }} className={`calendar-block ${block.type}`} style={{ top: `${top}%`, height: `${height}%`, '--block-color': commitment?.color ?? '#8d8a79' } as React.CSSProperties} key={block.id}><strong>{block.title}</strong><span>{block.start}:00 – {block.end}:00 {block.locked ? '· 🔒' : ''}</span></motion.article>
+            return <motion.article layout initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ type: 'spring', stiffness: 320, damping: 26 }} className={`calendar-block ${block.type}`} onClick={(event) => { event.stopPropagation(); openBlock(block) }} style={{ top: `${top}%`, height: `${height}%`, '--block-color': commitment?.color ?? '#8d8a79' } as React.CSSProperties} key={block.id}><strong>{block.title}</strong><span>{formatTime(block.start)} – {formatTime(block.end)} {block.locked ? '· 🔒' : ''}</span></motion.article>
           })}</div>)}</div></div>
         </div>
       </div>
@@ -58,7 +74,21 @@ function App() {
         <section className="tip-card"><span>⌁</span><p><strong>Start small.</strong> Add your recurring basics first, then protect the work that needs deep focus.</p></section>
       </aside>
     </section>
+    <AnimatePresence>{draft && <BlockEditor draft={draft} commitments={data.commitments} onChange={setDraft} onClose={() => setDraft(null)} onSave={saveBlock} onDelete={deleteBlock} />}</AnimatePresence>
   </main>
 }
 function Stat({ label, value, detail, tone }: { label: string; value: string; detail: string; tone: string }) { return <article className={`stat ${tone}`}><p>{label}</p><strong>{value}</strong><span>{detail}</span></article> }
+function BlockEditor({ draft, commitments, onChange, onClose, onSave, onDelete }: { draft: BlockDraft; commitments: Commitment[]; onChange: (draft: BlockDraft) => void; onClose: () => void; onSave: () => void; onDelete: () => void }) {
+  const update = <K extends keyof BlockDraft>(key: K, value: BlockDraft[K]) => onChange({ ...draft, [key]: value })
+  return <motion.div className="modal-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onMouseDown={onClose}><motion.form className="block-editor" initial={{ opacity: 0, y: 18, scale: .98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 12, scale: .98 }} onMouseDown={(event) => event.stopPropagation()} onSubmit={(event) => { event.preventDefault(); onSave() }}>
+    <div className="editor-head"><div><p className="eyebrow">{draft.id ? 'EDIT BLOCK' : 'NEW BLOCK'}</p><h2>{draft.id ? 'Refine this time' : 'Place a new block'}</h2></div><button type="button" className="close-button" onClick={onClose}>×</button></div>
+    <label>Title<input autoFocus value={draft.title} placeholder="e.g. FIT3181 revision" onChange={(event) => update('title', event.target.value)} /></label>
+    <div className="field-grid"><label>Day<select value={draft.day} onChange={(event) => update('day', Number(event.target.value))}>{DAYS.map((day, index) => <option value={index} key={day}>{day}</option>)}</select></label><label>Type<select value={draft.type} onChange={(event) => update('type', event.target.value as CalendarBlock['type'])}><option value="fixed">Fixed timetable</option><option value="allocation">Study / Work allocation</option><option value="personal">Meal / Personal</option><option value="buffer">Buffer</option></select></label></div>
+    <label>Commitment item<select value={draft.commitmentId ?? ''} onChange={(event) => update('commitmentId', event.target.value || undefined)}><option value="">No target / personal time</option>{commitments.map((commitment) => <option key={commitment.id} value={commitment.id}>{commitment.name}</option>)}</select></label>
+    <div className="field-grid"><label>Start<select value={draft.start} onChange={(event) => update('start', Number(event.target.value))}>{TIME_OPTIONS.slice(0, -1).map((time) => <option value={time} key={time}>{formatTime(time)}</option>)}</select></label><label>End<select value={draft.end} onChange={(event) => update('end', Number(event.target.value))}>{TIME_OPTIONS.slice(1).map((time) => <option value={time} key={time}>{formatTime(time)}</option>)}</select></label></div>
+    <label className="lock-row"><input type="checkbox" checked={Boolean(draft.locked)} onChange={(event) => update('locked', event.target.checked)} /> Lock this block</label>
+    <p className="editor-note">Duration: <strong>{draft.end > draft.start ? hours((draft.end - draft.start) * 60) : 'Choose a valid time range'}</strong> · Times snap to 15 minutes.</p>
+    <div className="editor-actions">{draft.id && <button type="button" className="delete-button" disabled={draft.locked} onClick={onDelete}>Delete</button>}<span /><button type="button" className="ghost-button" onClick={onClose}>Cancel</button><button className="primary-button" disabled={!draft.title.trim() || draft.end <= draft.start}>Save block</button></div>
+  </motion.form></motion.div>
+}
 export default App
