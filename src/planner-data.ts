@@ -4,7 +4,7 @@ export type RoutineDefaults = { lunchStart: number; lunchEnd: number; dinnerStar
 export const defaultRoutineDefaults: RoutineDefaults = { lunchStart: 12, lunchEnd: 13, dinnerStart: 19, dinnerEnd: 20, commuteMorningStart: 8, commuteMorningEnd: 8.5, commuteEveningStart: 17, commuteEveningEnd: 17.5 }
 
 export type Commitment = { id: string; name: string; targetMinutes: number; color: string; priority: 'high' | 'medium' | 'low'; deadline?: string; remarks?: string }
-export type CalendarBlock = { id: string; title: string; commitmentId?: string; type: BlockType; day: number; start: number; end: number; locked?: boolean; weekStart?: string; untilWeek?: string; excludedOccurrences?: string[]; repeat?: RepeatType; recurrenceTemplateId?: string }
+export type CalendarBlock = { id: string; title: string; commitmentId?: string; type: BlockType; day: number; start: number; end: number; locked?: boolean; pinned?: boolean; actualMinutes?: number; completed?: boolean; weekStart?: string; untilWeek?: string; excludedOccurrences?: string[]; repeat?: RepeatType; recurrenceTemplateId?: string }
 export type PlannerData = { commitments: Commitment[]; blocks: CalendarBlock[]; recurringBlocks?: CalendarBlock[]; routineDefaults?: RoutineDefaults }
 
 export const timetableBlocks: CalendarBlock[] = [

@@ -20,6 +20,9 @@ Planning a semester often means keeping two things in sync: a list of intended h
 | Overlap safety | Prompts before saving an operation that overlaps an existing block. |
 | Fixed timetable | Imports the supplied Week 36 timetable as visually distinct, locked blocks. |
 | Commitment dashboard | Shows target, scheduled flexible time, remaining time, fixed-time subtotal, and over-target warnings. |
+| Insights dashboard | Compares target, planned, and recorded actual time for every commitment. |
+| Execution tracking | Log actual hours against flexible blocks and mark work complete without changing the original plan. |
+| Smart allocation draft | Safely proposes focus blocks in free 15-minute slots; fixed, locked, and existing blocks are never moved. |
 | Weekly totals | Separates fixed, flexible, and personal time; free time does not double-count confirmed overlaps. |
 | Routines | Adds sleep, lunch, and weekday commute basics quickly. |
 | Week navigation | Keeps a separate calendar plan for each navigated week, while targets stay shared. |
@@ -61,8 +64,9 @@ The production files are written to `dist/`.
 2. Select **Set all** in the Commitments panel to set every flexible weekly target in one place.
 3. Add study, work, personal, or buffer blocks using **Add block**. Times snap to 15 minutes.
 4. Drag or resize unlocked blocks directly on the calendar. If an action overlaps another block, confirm whether to keep it.
-5. Use **Recurring basics** for sleep, lunches, and weekday commuting.
+5. Use **Recurring basics** for sleep, lunch, dinner, and weekday commuting.
 6. Use the week arrows to move between weeks. Each week retains its own calendar blocks.
+7. Open **Dashboard** to log actual hours, adjust all targets, or generate a full-week allocation draft. Review the proposed blocks before adding them to the calendar.
 
 ## Planning model
 
@@ -89,6 +93,12 @@ Fixed classes and meetings are deliberately separate. They appear as a `fixed` s
 - **Planned time:** Calendar coverage, with overlapping time counted once.
 - **Free time:** 168 hours minus planned calendar coverage.
 
+### Actual time and suggested allocation
+
+The calendar remains the source of truth for the plan; logging actual hours never silently reschedules it. Use the Dashboard to compare actual time against the plan, then choose **Draft a full-week plan** when you want to fill outstanding flexible targets. The current allocator is deterministic and local: it fills available 15-minute slots between 06:00 and 23:00, prioritising high-priority commitments and earlier deadlines. It produces a reviewable draft and does not overwrite existing, fixed, or locked events.
+
+Natural-language requests and AI-assisted reallocation are intentionally a future layer over this guarded scheduling core; see [SMART_TIME_ALLOCATION_PLAN.md](SMART_TIME_ALLOCATION_PLAN.md).
+
 ## Data and privacy
 
 Weekcraft stores planner data locally in the browser under LocalStorage. This MVP does not transmit data, require authentication, or provide cloud sync.
@@ -100,7 +110,9 @@ Use **Clear blocks** to clear only the active week’s blocks while retaining co
 ```text
 src/
 ├── App.tsx           # Planner UI, interactions, modals, and calculations
+├── Dashboard.tsx     # Allocation and execution-tracking dashboard
 ├── planner-data.ts   # Domain types, seed data, and timetable template
+├── smart-allocation.ts # Pure deterministic draft allocation engine
 ├── main.tsx          # React entry point
 └── style.css         # Responsive visual system
 docs/

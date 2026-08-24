@@ -1,6 +1,8 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { defaultRoutineDefaults, seededData, STORAGE_KEY, timetableForWeek, type CalendarBlock, type Commitment, type PlannerData, type RepeatType, type RoutineDefaults } from './planner-data'
+import { Dashboard } from './Dashboard'
+import { makeAllocationDrafts } from './smart-allocation'
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const CALENDAR_START = 6
@@ -57,6 +59,8 @@ function App() {
   const [commitmentDraft, setCommitmentDraft] = useState<CommitmentDraft | null>(null)
   const [targetEditorOpen, setTargetEditorOpen] = useState(false)
   const [routineDraft, setRoutineDraft] = useState<RoutineDefaults | null>(null)
+  const [view, setView] = useState<'planner' | 'dashboard'>('planner')
+  const [allocationDraft, setAllocationDraft] = useState<CalendarBlock[] | null>(null)
   useEffect(() => { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)) }, [data])
   useEffect(() => { localStorage.setItem(ACTIVE_WEEK_KEY, activeWeek) }, [activeWeek])
   const isCurrentWeek = (block: CalendarBlock) => (block.weekStart ?? DEFAULT_WEEK) === activeWeek
@@ -259,12 +263,33 @@ function App() {
     return () => { window.removeEventListener('pointermove', previewResize); window.removeEventListener('pointerup', completeResize) }
   }, [resize, currentBlocks])
   const placementPreview = dragPreview ?? resizePreview
+  const updateActual = (block: CalendarBlock, actualMinutes: number, completed: boolean) => {
+    if (block.recurrenceTemplateId) return
+    setData((current) => ({ ...current, blocks: current.blocks.map((item) => item.id === block.id ? { ...item, actualMinutes, completed } : item) }))
+  }
+  const createAllocationDraft = () => setAllocationDraft(makeAllocationDrafts({ blocks: currentBlocks, commitments: data.commitments, weekStart: activeWeek }))
+  const applyAllocationDraft = () => {
+    if (!allocationDraft?.length) return
+    setData((current) => ({ ...current, blocks: [...current.blocks, ...allocationDraft] }))
+    setAllocationDraft(null)
+    setView('planner')
+  }
+
+  if (view === 'dashboard') return <main className="app-shell">
+    <header className="topbar">
+      <div className="brand"><span className="brand-mark">◒</span><span>Weekcraft</span></div>
+      <div className="week-switcher"><button onClick={() => setActiveWeek((week) => addDays(week, -7))} aria-label="Previous week">‹</button><strong>Week {isoWeek(activeWeek)}</strong><span>{shortDate(currentWeekDates[0])} — {shortDate(currentWeekDates[6])}</span><button onClick={() => setActiveWeek((week) => addDays(week, 7))} aria-label="Next week">›</button></div>
+      <div className="topbar-actions"><button className="ghost-button nav-active" onClick={() => setView('planner')}>Calendar</button><button className="ghost-button">Dashboard</button><button className="avatar" aria-label="Profile">Y</button></div>
+    </header>
+    <Dashboard commitments={data.commitments} blocks={currentBlocks} onAdjustTargets={() => setTargetEditorOpen(true)} onActualChange={updateActual} onAllocate={createAllocationDraft} />
+    <AnimatePresence>{targetEditorOpen && <TargetEditor commitments={data.commitments} onChange={updateTarget} onClose={() => setTargetEditorOpen(false)} />}{allocationDraft && <AllocationDraftDialog blocks={allocationDraft} commitments={data.commitments} onClose={() => setAllocationDraft(null)} onApply={applyAllocationDraft} />}</AnimatePresence>
+  </main>
 
   return <main className="app-shell">
     <header className="topbar">
       <div className="brand"><span className="brand-mark">◒</span><span>Weekcraft</span></div>
       <div className="week-switcher"><button onClick={() => setActiveWeek((week) => addDays(week, -7))} aria-label="Previous week">‹</button><strong>Week {isoWeek(activeWeek)}</strong><span>{shortDate(currentWeekDates[0])} — {shortDate(currentWeekDates[6])}</span><button onClick={() => setActiveWeek((week) => addDays(week, 7))} aria-label="Next week">›</button></div>
-      <div className="topbar-actions"><button className="ghost-button" onClick={() => setActiveWeek(DEFAULT_WEEK)}>Week 36</button><button className="avatar" aria-label="Profile">Y</button></div>
+      <div className="topbar-actions"><button className="ghost-button nav-active">Calendar</button><button className="ghost-button" onClick={() => setView('dashboard')}>Dashboard</button><button className="ghost-button" onClick={() => setActiveWeek(DEFAULT_WEEK)}>Week 36</button><button className="avatar" aria-label="Profile">Y</button></div>
     </header>
     <section className="intro-row">
       <div><p className="eyebrow">YOUR WEEK, AT A GLANCE</p><h1>Make room for what matters.</h1><p className="subtitle">Your fixed commitments are in. Now place your energy with intention.</p></div>
@@ -294,7 +319,7 @@ function App() {
         <section className="tip-card"><span>⌁</span><p><strong>Start small.</strong> Add your recurring basics first, then protect the work that needs deep focus.</p></section>
       </aside>
     </section>
-    <AnimatePresence>{draft && <BlockEditor draft={draft} commitments={data.commitments} onChange={setDraft} onClose={() => setDraft(null)} onSave={saveBlock} onDelete={deleteBlock} />}{commitmentDraft && <CommitmentEditor draft={commitmentDraft} onChange={setCommitmentDraft} onClose={() => setCommitmentDraft(null)} onSave={saveCommitment} onDelete={deleteCommitment} />}{targetEditorOpen && <TargetEditor commitments={data.commitments} onChange={updateTarget} onClose={() => setTargetEditorOpen(false)} />}{routineDraft && <RoutineEditor draft={routineDraft} onChange={setRoutineDraft} onClose={() => setRoutineDraft(null)} onSave={() => { setData((current) => ({ ...current, routineDefaults: routineDraft })); setRoutineDraft(null) }} />}{seriesAction && <SeriesActionDialog action={seriesAction} onChoose={chooseSeriesAction} onClose={() => setSeriesAction(null)} />}{contextMenu && <motion.menu className="context-menu" initial={{ opacity: 0, scale: .96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: .96 }} style={{ left: Math.min(contextMenu.x, window.innerWidth - 190), top: Math.min(contextMenu.y, window.innerHeight - 155) }}><button onClick={() => { openBlock(contextMenu.block); setContextMenu(null) }}>Edit block</button><button onClick={() => { persistCandidate({ ...contextMenu.block, locked: !contextMenu.block.locked }); setContextMenu(null) }}>{contextMenu.block.locked ? 'Unlock block' : 'Lock block'}</button><button className="context-delete" disabled={contextMenu.block.locked} onClick={() => { if (contextMenu.block.recurrenceTemplateId) { setSeriesAction({ block: contextMenu.block, operation: 'delete' }); setContextMenu(null) } else deleteContextBlock() }}>Delete {contextMenu.block.recurrenceTemplateId ? 'series' : 'block'}</button></motion.menu>}</AnimatePresence>
+    <AnimatePresence>{draft && <BlockEditor draft={draft} commitments={data.commitments} onChange={setDraft} onClose={() => setDraft(null)} onSave={saveBlock} onDelete={deleteBlock} />}{commitmentDraft && <CommitmentEditor draft={commitmentDraft} onChange={setCommitmentDraft} onClose={() => setCommitmentDraft(null)} onSave={saveCommitment} onDelete={deleteCommitment} />}{targetEditorOpen && <TargetEditor commitments={data.commitments} onChange={updateTarget} onClose={() => setTargetEditorOpen(false)} />}{routineDraft && <RoutineEditor draft={routineDraft} onChange={setRoutineDraft} onClose={() => setRoutineDraft(null)} onSave={() => { setData((current) => ({ ...current, routineDefaults: routineDraft })); setRoutineDraft(null) }} />}{seriesAction && <SeriesActionDialog action={seriesAction} onChoose={chooseSeriesAction} onClose={() => setSeriesAction(null)} />}{allocationDraft && <AllocationDraftDialog blocks={allocationDraft} commitments={data.commitments} onClose={() => setAllocationDraft(null)} onApply={applyAllocationDraft} />}{contextMenu && <motion.menu className="context-menu" initial={{ opacity: 0, scale: .96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: .96 }} style={{ left: Math.min(contextMenu.x, window.innerWidth - 190), top: Math.min(contextMenu.y, window.innerHeight - 155) }}><button onClick={() => { openBlock(contextMenu.block); setContextMenu(null) }}>Edit block</button><button onClick={() => { persistCandidate({ ...contextMenu.block, locked: !contextMenu.block.locked }); setContextMenu(null) }}>{contextMenu.block.locked ? 'Unlock block' : 'Lock block'}</button><button className="context-delete" disabled={contextMenu.block.locked} onClick={() => { if (contextMenu.block.recurrenceTemplateId) { setSeriesAction({ block: contextMenu.block, operation: 'delete' }); setContextMenu(null) } else deleteContextBlock() }}>Delete {contextMenu.block.recurrenceTemplateId ? 'series' : 'block'}</button></motion.menu>}</AnimatePresence>
   </main>
 }
 function Stat({ label, value, detail, tone }: { label: string; value: string; detail: string; tone: string }) { return <article className={`stat ${tone}`}><p>{label}</p><strong>{value}</strong><span>{detail}</span></article> }
@@ -342,6 +367,15 @@ function SeriesActionDialog({ action, onChoose, onClose }: { action: SeriesActio
   const verb = action.operation === 'delete' ? 'Delete' : action.operation === 'move' ? 'Move' : action.operation === 'resize' ? 'Resize' : 'Edit'
   return <motion.div className="modal-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onMouseDown={onClose}><motion.section className="block-editor series-dialog" initial={{ opacity: 0, y: 18, scale: .98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 12, scale: .98 }} onMouseDown={(event) => event.stopPropagation()}>
     <div className="editor-head"><div><p className="eyebrow">RECURRING EVENT</p><h2>{verb} recurring block</h2></div><button type="button" className="close-button" onClick={onClose}>×</button></div><p className="target-intro">Choose how broadly to apply this change to <strong>{action.block.title}</strong>.</p><div className="series-options"><button onClick={() => onChoose('one')}><strong>{verb} this event only</strong><span>Keep every other occurrence unchanged.</span></button><button onClick={() => onChoose('following')}><strong>{verb} this and following</strong><span>Apply the change from this week onward.</span></button><button onClick={() => onChoose('all')}><strong>{verb} all events</strong><span>Apply the change to the complete series.</span></button></div><div className="editor-actions"><span /><button type="button" className="ghost-button" onClick={onClose}>Cancel</button></div>
+  </motion.section></motion.div>
+}
+function AllocationDraftDialog({ blocks, commitments, onClose, onApply }: { blocks: CalendarBlock[]; commitments: Commitment[]; onClose: () => void; onApply: () => void }) {
+  const total = blocks.reduce((sum, block) => sum + blockMinutes(block), 0)
+  return <motion.div className="modal-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onMouseDown={onClose}><motion.section className="block-editor allocation-draft" initial={{ opacity: 0, y: 18, scale: .98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 12, scale: .98 }} onMouseDown={(event) => event.stopPropagation()}>
+    <div className="editor-head"><div><p className="eyebrow">SMART ALLOCATION · DRAFT</p><h2>{blocks.length ? 'Review your suggested plan' : 'No free slots found'}</h2></div><button type="button" className="close-button" onClick={onClose}>×</button></div>
+    <p className="target-intro">This draft fills free 15-minute slots from 06:00–23:00, prioritising high-priority items and earlier deadlines. It never moves fixed, locked, or existing blocks.</p>
+    {blocks.length > 0 && <><p className="editor-note"><strong>{hours(total)}</strong> across {blocks.length} suggested focus blocks. You can cancel, then adjust targets or blocks before generating another draft.</p><div className="draft-list">{blocks.map((block) => <div key={block.id}><span className="color-dot" style={{ background: commitments.find((item) => item.id === block.commitmentId)?.color ?? '#728b70' }} /><strong>{block.title}</strong><span> · {DAYS[block.day]} {formatTime(block.start)}–{formatTime(block.end)}</span></div>)}</div></>}
+    <div className="editor-actions"><span /><button type="button" className="ghost-button" onClick={onClose}>Discard draft</button>{blocks.length > 0 && <button className="primary-button" onClick={onApply}>Add {blocks.length} blocks</button>}</div>
   </motion.section></motion.div>
 }
 export default App
