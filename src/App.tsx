@@ -9,7 +9,6 @@ const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const CALENDAR_START = 6
 const CALENDAR_END = 23
 const HOURS = Array.from({ length: CALENDAR_END - CALENDAR_START }, (_, index) => index + CALENDAR_START)
-const DAY_MINUTES = 24 * 60
 const DEFAULT_WEEK = '2026-08-31'
 const ACTIVE_WEEK_KEY = 'weekcraft-active-week'
 const TIME_OPTIONS = Array.from({ length: 129 }, (_, index) => index / 4)
@@ -90,7 +89,7 @@ function App() {
     const sum = (types: string[]) => currentBlocks.filter((block) => types.includes(block.type)).reduce((total, block) => total + blockMinutes(block), 0)
     const fixed = sum(['fixed']), flexible = sum(['allocation', 'buffer']), personal = sum(['personal'])
     const planned = Array.from({ length: 7 }, (_, day) => currentBlocks.filter((block) => block.day === day).sort((a, b) => a.start - b.start).reduce<{ end: number; minutes: number }>((acc, block) => block.start >= acc.end ? { end: block.end, minutes: acc.minutes + (block.end - block.start) * 60 } : { end: Math.max(acc.end, block.end), minutes: acc.minutes + Math.max(0, block.end - acc.end) * 60 }, { end: 0, minutes: 0 }).minutes).reduce((total, minutes) => total + minutes, 0)
-    return { fixed, flexible, personal, planned, free: 7 * DAY_MINUTES - planned }
+    return { fixed, flexible, personal, planned, free: 12 * 7 * 60 - planned }
   }, [currentBlocks])
   const commitmentFor = (id?: string) => data.commitments.find((commitment) => commitment.id === id)
   const scheduled = (commitment: Commitment) => currentBlocks.filter((block) => block.commitmentId === commitment.id && (block.type === 'allocation' || block.type === 'buffer')).reduce((total, block) => total + blockMinutes(block), 0)
@@ -315,7 +314,7 @@ function App() {
       <div className="intro-actions"><button className="ghost-button" onClick={exportPlanner}>Export JSON</button><button className="ghost-button" onClick={() => importInput.current?.click()}>Import JSON</button><input ref={importInput} className="visually-hidden" type="file" accept="application/json,.json" onChange={(event) => { importPlanner(event.target.files?.[0]); event.target.value = '' }} /><button className="ghost-button" onClick={clearSchedule}>Clear blocks</button><button className="ghost-button" onClick={resetPlanner}>↻ Reset example</button><button className="ghost-button" onClick={loadTimetable}>↓ Load timetable</button><button className="primary-button" onClick={() => openBlock()}>＋ Add block</button></div>
     </section>
     <section className="stat-row" aria-label="Weekly totals">
-      <Stat label="Fixed time" value={hours(summary.fixed)} detail="Classes & meetings" tone="blue" /><Stat label="Flexible time" value={hours(summary.flexible)} detail="Study, work & buffer" tone="coral" /><Stat label="Personal time" value={hours(summary.personal)} detail="Meals & routines" tone="lavender" /><Stat label="Free time" value={hours(summary.free)} detail="Still open this week" tone="sage" />
+      <Stat label="Fixed time" value={hours(summary.fixed)} detail="Classes & meetings" tone="blue" /><Stat label="Flexible time" value={hours(summary.flexible)} detail="Study, work & buffer" tone="coral" /><Stat label="Personal time" value={hours(summary.personal)} detail="Meals & routines" tone="lavender" /><Stat label="Remaining capacity" value={hours(summary.free)} detail="Of your 84h weekly allowance" tone="sage" />
     </section>
     <section className="planner-layout">
       <div className="calendar-card">
@@ -329,7 +328,7 @@ function App() {
         </div>
       </div>
       <aside className="sidebar">
-        <section className="focus-card"><div className="focus-icon">✦</div><div><p className="eyebrow">WEEKLY RHYTHM</p><h2>{hours(summary.planned)} planned</h2><p>{hours(summary.free)} remains open. You have room to breathe.</p></div></section>
+        <section className="focus-card"><div className="focus-icon">✦</div><div><p className="eyebrow">WEEKLY RHYTHM</p><h2>{hours(summary.planned)} planned</h2><p>{summary.free >= 0 ? `${hours(summary.free)} remains within your 84h planning allowance.` : `${hours(Math.abs(summary.free))} over your 84h planning allowance.`}</p></div></section>
         <section className="routine-card"><div className="routine-head"><div><p className="eyebrow">RECURRING BASICS</p><h2>Set the frame of your week</h2></div><button className="configure-button" onClick={() => setRoutineDraft({ ...routineDefaults })}>Configure</button></div><div><button onClick={() => addRoutine('sleep')}>☾ Sleep</button><button onClick={() => addRoutine('lunch')}>⌁ Lunch</button><button onClick={() => addRoutine('dinner')}>☼ Dinner</button><button onClick={() => addRoutine('commute')}>↔ Commute</button></div></section>
         <section className="commitments-card"><div className="card-title"><div><p className="eyebrow">COMMITMENTS</p><h2>Target progress</h2></div><div className="commitment-actions"><button className="small-button" onClick={() => setTargetEditorOpen(true)}>Set all</button><button className="icon-button" onClick={() => setCommitmentDraft(newCommitment())} aria-label="Add commitment">＋</button></div></div><div className="commitment-list">{data.commitments.map((commitment) => {
           const allocated = scheduled(commitment), fixed = fixedFor(commitment), remaining = commitment.targetMinutes - allocated, progress = Math.min(100, (allocated / commitment.targetMinutes) * 100)

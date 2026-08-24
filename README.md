@@ -23,7 +23,7 @@ Planning a semester often means keeping two things in sync: a list of intended h
 | Insights dashboard | Compares target, planned, and recorded actual time for every commitment. |
 | Execution tracking | Log actual hours against flexible blocks and mark work complete without changing the original plan. |
 | Smart allocation draft | Safely proposes focus blocks in free 15-minute slots; fixed, locked, and existing blocks are never moved. |
-| Weekly totals | Separates fixed, flexible, and personal time; free time does not double-count confirmed overlaps. |
+| Weekly totals | Separates fixed, flexible, and personal time; remaining capacity is measured against a 12-hour-per-day allowance. |
 | Routines | Adds sleep, lunch, and weekday commute basics quickly. |
 | Week navigation | Keeps a separate calendar plan for each navigated week, while targets stay shared. |
 | Local-first | Persists data with LocalStorage. No account, cloud sync, or server is required. |
@@ -91,7 +91,7 @@ Fixed classes and meetings are deliberately separate. They appear as a `fixed` s
 - **Flexible time:** Sum of allocation and buffer blocks.
 - **Personal time:** Sum of meal and personal blocks.
 - **Planned time:** Calendar coverage, with overlapping time counted once.
-- **Free time:** 168 hours minus planned calendar coverage.
+- **Remaining capacity:** 84 hours (12 hours × 7 days) minus planned calendar coverage. A negative value indicates the plan exceeds the chosen weekly allowance.
 
 ### Actual time and suggested allocation
 
