@@ -27,16 +27,6 @@ Planning a semester often means keeping two things in sync: a list of intended h
 
 ## Screenshots
 
-Add screenshots to [`docs/screenshots`](docs/screenshots) using the names below. The images will render automatically here once added.
-
-| View | Placeholder |
-| --- | --- |
-| Weekly calendar and commitment dashboard | `docs/screenshots/weekly-planner.png` |
-| Bulk weekly target editor | `docs/screenshots/bulk-target-editor.png` |
-| Create/edit calendar block | `docs/screenshots/block-editor.png` |
-
-<!-- Replace the placeholders below with real captured images. -->
-
 ![Bulk weekly target editor — placeholder](docs/screenshots/bulk-target-editor.png)
 
 ![Calendar block editor — placeholder](docs/screenshots/block-editor.png)
