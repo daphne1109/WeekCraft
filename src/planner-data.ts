@@ -1,8 +1,9 @@
 export type BlockType = 'fixed' | 'allocation' | 'personal' | 'buffer'
+export type RepeatType = 'none' | 'daily' | 'weekdays' | 'weekly'
 
 export type Commitment = { id: string; name: string; targetMinutes: number; color: string; priority: 'high' | 'medium' | 'low'; deadline?: string; remarks?: string }
-export type CalendarBlock = { id: string; title: string; commitmentId?: string; type: BlockType; day: number; start: number; end: number; locked?: boolean; weekStart?: string }
-export type PlannerData = { commitments: Commitment[]; blocks: CalendarBlock[] }
+export type CalendarBlock = { id: string; title: string; commitmentId?: string; type: BlockType; day: number; start: number; end: number; locked?: boolean; weekStart?: string; repeat?: RepeatType; recurrenceTemplateId?: string }
+export type PlannerData = { commitments: Commitment[]; blocks: CalendarBlock[]; recurringBlocks?: CalendarBlock[] }
 
 export const timetableBlocks: CalendarBlock[] = [
   { id: 'tt-fit3181-workshop', title: 'FIT3181 Workshop', commitmentId: 'fit3181', type: 'fixed', day: 0, start: 8, end: 10, locked: true },

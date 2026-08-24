@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useMemo, useState } from 'react'
-import { seededData, STORAGE_KEY, timetableForWeek, type CalendarBlock, type Commitment, type PlannerData } from './planner-data'
+import { seededData, STORAGE_KEY, timetableForWeek, type CalendarBlock, type Commitment, type PlannerData, type RepeatType } from './planner-data'
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const CALENDAR_START = 6
@@ -19,7 +19,7 @@ function loadData(): PlannerData {
 const hours = (minutes: number) => `${minutes / 60}h`
 const blockMinutes = (block: CalendarBlock) => (block.end - block.start) * 60
 const formatTime = (value: number) => `${String(Math.floor(value)).padStart(2, '0')}:${String(Math.round((value % 1) * 60)).padStart(2, '0')}`
-const newDraft = (day: number): BlockDraft => ({ title: '', type: 'allocation', day, start: 9, end: 10 })
+const newDraft = (day: number): BlockDraft => ({ title: '', type: 'allocation', day, start: 9, end: 10, repeat: 'none' })
 const newCommitment = (): CommitmentDraft => ({ name: '', targetMinutes: 4 * 60, color: '#728b70', priority: 'medium' })
 const addDays = (week: string, days: number) => { const date = new Date(`${week}T00:00:00Z`); date.setUTCDate(date.getUTCDate() + days); return date.toISOString().slice(0, 10) }
 const weekDates = (week: string) => Array.from({ length: 7 }, (_, index) => new Date(`${addDays(week, index)}T00:00:00Z`))
@@ -42,7 +42,14 @@ function App() {
   useEffect(() => {
     setData((current) => current.blocks.some((block) => (block.weekStart ?? DEFAULT_WEEK) === activeWeek && block.type === 'fixed') ? current : { ...current, blocks: [...current.blocks, ...timetableForWeek(activeWeek)] })
   }, [activeWeek])
-  const currentBlocks = useMemo(() => data.blocks.filter(isCurrentWeek), [data.blocks, activeWeek])
+  const currentBlocks = useMemo(() => {
+    const oneOffBlocks = data.blocks.filter(isCurrentWeek)
+    const recurring = (data.recurringBlocks ?? []).filter((block) => (block.weekStart ?? DEFAULT_WEEK) <= activeWeek).flatMap((block) => {
+      const days = block.repeat === 'daily' ? [0, 1, 2, 3, 4, 5, 6] : block.repeat === 'weekdays' ? [0, 1, 2, 3, 4] : [block.day]
+      return days.map((day) => ({ ...block, id: `${block.id}:${activeWeek}:${day}`, day, recurrenceTemplateId: block.id }))
+    })
+    return [...oneOffBlocks, ...recurring]
+  }, [data.blocks, data.recurringBlocks, activeWeek])
   const currentWeekDates = useMemo(() => weekDates(activeWeek), [activeWeek])
   const summary = useMemo(() => {
     const sum = (types: string[]) => currentBlocks.filter((block) => types.includes(block.type)).reduce((total, block) => total + blockMinutes(block), 0)
@@ -59,28 +66,34 @@ function App() {
     if (!window.confirm('Replace current fixed timetable blocks with the timetable from your Week 36 screenshot? Flexible blocks will be kept.')) return
     setData((current) => ({ ...current, blocks: [...current.blocks.filter((block) => !isCurrentWeek(block) || block.type !== 'fixed'), ...timetableForWeek(activeWeek)] }))
   }
-  const addRoutine = (kind: 'sleep' | 'lunch' | 'commute') => {
+  const addRoutine = (kind: 'sleep' | 'lunch' | 'dinner' | 'commute') => {
     const templates: Record<typeof kind, Omit<CalendarBlock, 'id'>[]> = {
-      sleep: DAYS.map((_, day) => ({ title: 'Sleep', type: 'personal', day, start: 23, end: 31 })),
-      lunch: DAYS.map((_, day) => ({ title: 'Lunch', type: 'personal', day, start: 12, end: 13 })),
-      commute: [0, 1, 2, 3, 4].flatMap((day) => [{ title: 'Commute', type: 'personal' as const, day, start: 8, end: 8.5 }, { title: 'Commute', type: 'personal' as const, day, start: 17, end: 17.5 }]),
+      sleep: [{ title: 'Sleep', type: 'personal', day: 0, start: 23, end: 31, repeat: 'daily' }],
+      lunch: [{ title: 'Lunch', type: 'personal', day: 0, start: 12, end: 13, repeat: 'daily' }],
+      dinner: [{ title: 'Dinner', type: 'personal', day: 0, start: 19, end: 20, repeat: 'daily' }],
+      commute: [{ title: 'Commute', type: 'personal', day: 0, start: 8, end: 8.5, repeat: 'weekdays' }, { title: 'Commute', type: 'personal', day: 0, start: 17, end: 17.5, repeat: 'weekdays' }],
     }
-    setData((current) => ({ ...current, blocks: [...current.blocks, ...templates[kind].filter((template) => !currentBlocks.some((block) => block.title === template.title && block.day === template.day && block.start === template.start && block.end === template.end)).map((template) => ({ ...template, id: crypto.randomUUID(), weekStart: activeWeek }))] }))
+    setData((current) => ({ ...current, recurringBlocks: [...(current.recurringBlocks ?? []), ...templates[kind].filter((template) => !(current.recurringBlocks ?? []).some((block) => block.title === template.title && block.start === template.start && block.end === template.end && block.repeat === template.repeat)).map((template) => ({ ...template, id: crypto.randomUUID(), weekStart: activeWeek }))] }))
   }
   const openBlock = (block?: CalendarBlock, day = activeDay) => setDraft(block ? { ...block } : newDraft(day))
   const overlaps = (candidate: CalendarBlock) => currentBlocks.some((block) => block.id !== candidate.id && block.day === candidate.day && candidate.start < block.end && candidate.end > block.start)
   const persistCandidate = (candidate: CalendarBlock) => {
     if (overlaps(candidate) && !window.confirm('This block overlaps an existing event. Keep the overlap?')) return false
-    setData((current) => ({ ...current, blocks: current.blocks.some((block) => block.id === candidate.id) ? current.blocks.map((block) => block.id === candidate.id ? candidate : block) : [...current.blocks, candidate] }))
+    setData((current) => candidate.recurrenceTemplateId ? { ...current, recurringBlocks: (current.recurringBlocks ?? []).map((block) => block.id === candidate.recurrenceTemplateId ? { ...candidate, id: block.id, weekStart: block.weekStart, recurrenceTemplateId: undefined } : block) } : { ...current, blocks: current.blocks.some((block) => block.id === candidate.id) ? current.blocks.map((block) => block.id === candidate.id ? candidate : block) : [...current.blocks, candidate] })
     return true
   }
   const saveBlock = () => {
     if (!draft || !draft.title.trim() || draft.end <= draft.start) return
     const next = { ...draft, id: draft.id ?? crypto.randomUUID(), title: draft.title.trim(), weekStart: activeWeek } as CalendarBlock
-    if (persistCandidate(next)) setDraft(null)
+    if (next.repeat && next.repeat !== 'none' && !next.recurrenceTemplateId) {
+      if (overlaps(next) && !window.confirm('This block overlaps an existing event. Keep the overlap?')) return
+      setData((current) => ({ ...current, recurringBlocks: [...(current.recurringBlocks ?? []), next] }))
+      setDraft(null)
+    } else if (persistCandidate(next)) setDraft(null)
   }
   const deleteBlock = () => {
-    if (draft?.id && !draft.locked && window.confirm(`Delete “${draft.title}”?`)) setData((current) => ({ ...current, blocks: current.blocks.filter((block) => block.id !== draft.id) }))
+    if (draft?.recurrenceTemplateId && !draft.locked && window.confirm(`Delete the entire recurring series “${draft.title}”?`)) setData((current) => ({ ...current, recurringBlocks: (current.recurringBlocks ?? []).filter((block) => block.id !== draft.recurrenceTemplateId) }))
+    else if (draft?.id && !draft.locked && window.confirm(`Delete “${draft.title}”?`)) setData((current) => ({ ...current, blocks: current.blocks.filter((block) => block.id !== draft.id) }))
     setDraft(null)
   }
   const saveCommitment = () => {
@@ -136,6 +149,7 @@ function App() {
     <section className="planner-layout">
       <div className="calendar-card">
         <div className="calendar-toolbar"><div><h2>Weekly plan</h2><span>Asia/Singapore · 15-minute blocks</span></div><div className="legend"><i className="fixed-dot" /> Fixed <i className="flex-dot" /> Flexible <i className="personal-dot" /> Personal</div></div>
+        <button className="floating-add" onClick={() => openBlock()} aria-label="Add a calendar block">＋ <span>Add time</span></button>
         <div className="calendar-wrap"><div className="calendar-head"><div className="time-spacer" />{DAYS.map((day, index) => <button className={`day-head ${activeDay === index ? 'active' : ''}`} onClick={() => setActiveDay(index)} key={day}><span>{day}</span><b>{dayNumber(currentWeekDates[index])}</b></button>)}</div><div className="overnight-row"><span>Overnight</span>{DAYS.map((day, index) => <div key={day}>{currentBlocks.filter((block) => block.day === index && block.end > CALENDAR_END).map((block) => <button key={block.id} onClick={() => openBlock(block)}>{block.title} · {hours(blockMinutes(block))}</button>)}</div>)}</div>
           <div className="calendar-body"><div className="time-axis">{HOURS.map((hour) => <span key={hour}>{String(hour).padStart(2, '0')}:00</span>)}</div><div className="day-columns">{DAYS.map((day, dayIndex) => <div className={`day-column ${draggedId ? 'drop-target' : ''}`} onDoubleClick={() => openBlock(undefined, dayIndex)} onDragOver={(event) => event.preventDefault()} onDrop={(event) => moveBlock(event, dayIndex)} key={day}>{HOURS.map((hour) => <div className="hour-line" key={hour} />)}{currentBlocks.filter((block) => block.day === dayIndex && block.start < CALENDAR_END).map((block) => {
             const commitment = commitmentFor(block.commitmentId), top = ((block.start - CALENDAR_START) / HOURS.length) * 100, height = ((block.end - block.start) / HOURS.length) * 100
@@ -145,7 +159,7 @@ function App() {
       </div>
       <aside className="sidebar">
         <section className="focus-card"><div className="focus-icon">✦</div><div><p className="eyebrow">WEEKLY RHYTHM</p><h2>{hours(summary.planned)} planned</h2><p>{hours(summary.free)} remains open. You have room to breathe.</p></div></section>
-        <section className="routine-card"><p className="eyebrow">RECURRING BASICS</p><h2>Set the frame of your week</h2><div><button onClick={() => addRoutine('sleep')}>☾ Sleep</button><button onClick={() => addRoutine('lunch')}>⌁ Lunch</button><button onClick={() => addRoutine('commute')}>↔ Commute</button></div></section>
+        <section className="routine-card"><p className="eyebrow">RECURRING BASICS</p><h2>Set the frame of your week</h2><div><button onClick={() => addRoutine('sleep')}>☾ Sleep</button><button onClick={() => addRoutine('lunch')}>⌁ Lunch</button><button onClick={() => addRoutine('dinner')}>☼ Dinner</button><button onClick={() => addRoutine('commute')}>↔ Commute</button></div></section>
         <section className="commitments-card"><div className="card-title"><div><p className="eyebrow">COMMITMENTS</p><h2>Target progress</h2></div><div className="commitment-actions"><button className="small-button" onClick={() => setTargetEditorOpen(true)}>Set all</button><button className="icon-button" onClick={() => setCommitmentDraft(newCommitment())} aria-label="Add commitment">＋</button></div></div><div className="commitment-list">{data.commitments.map((commitment) => {
           const allocated = scheduled(commitment), fixed = fixedFor(commitment), remaining = commitment.targetMinutes - allocated, progress = Math.min(100, (allocated / commitment.targetMinutes) * 100)
           return <motion.button layout className={`commitment ${remaining < 0 ? 'over-target' : ''}`} onClick={() => setCommitmentDraft({ ...commitment })} key={commitment.id}><div className="commitment-line"><span className="color-dot" style={{ background: commitment.color }} /><strong>{commitment.name}</strong><span className="target-label">{hours(allocated)} / {hours(commitment.targetMinutes)}</span></div><div className="progress-track"><span style={{ width: `${progress}%`, background: commitment.color }} /></div><div className="commitment-meta"><span>{remaining >= 0 ? `${hours(remaining)} to allocate` : `⚠ ${hours(Math.abs(remaining))} over target`}</span>{fixed > 0 && <span>{hours(fixed)} fixed</span>}</div></motion.button>
@@ -163,6 +177,7 @@ function BlockEditor({ draft, commitments, onChange, onClose, onSave, onDelete }
     <div className="editor-head"><div><p className="eyebrow">{draft.id ? 'EDIT BLOCK' : 'NEW BLOCK'}</p><h2>{draft.id ? 'Refine this time' : 'Place a new block'}</h2></div><button type="button" className="close-button" onClick={onClose}>×</button></div>
     <label>Title<input autoFocus value={draft.title} placeholder="e.g. FIT3181 revision" onChange={(event) => update('title', event.target.value)} /></label>
     <div className="field-grid"><label>Day<select value={draft.day} onChange={(event) => update('day', Number(event.target.value))}>{DAYS.map((day, index) => <option value={index} key={day}>{day}</option>)}</select></label><label>Type<select value={draft.type} onChange={(event) => update('type', event.target.value as CalendarBlock['type'])}><option value="fixed">Fixed timetable</option><option value="allocation">Study / Work allocation</option><option value="personal">Meal / Personal</option><option value="buffer">Buffer</option></select></label></div>
+    <label>Repeat<select value={draft.repeat ?? 'none'} onChange={(event) => update('repeat', event.target.value as RepeatType)}><option value="none">Does not repeat</option><option value="daily">Every day</option><option value="weekdays">Every weekday (Mon–Fri)</option><option value="weekly">Weekly on this day</option></select></label>
     <label>Commitment item<select value={draft.commitmentId ?? ''} onChange={(event) => update('commitmentId', event.target.value || undefined)}><option value="">No target / personal time</option>{commitments.map((commitment) => <option key={commitment.id} value={commitment.id}>{commitment.name}</option>)}</select></label>
     <div className="field-grid"><label>Start<select value={draft.start} onChange={(event) => update('start', Number(event.target.value))}>{TIME_OPTIONS.filter((time) => time < 24).map((time) => <option value={time} key={time}>{formatTime(time)}</option>)}</select></label><label>End<select value={draft.end} onChange={(event) => update('end', Number(event.target.value))}>{TIME_OPTIONS.filter((time) => time > draft.start && time <= draft.start + 16).map((time) => <option value={time} key={time}>{formatTime(time % 24)}{time >= 24 ? ' (+1)' : ''}</option>)}</select></label></div>
     <label className="lock-row"><input type="checkbox" checked={Boolean(draft.locked)} onChange={(event) => update('locked', event.target.checked)} /> Lock this block</label>
