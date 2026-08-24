@@ -99,6 +99,8 @@ The calendar remains the source of truth for the plan; logging actual hours neve
 
 For a personal adjustment, use **Give one thing more room**: choose an item, reserve extra hours, and optionally prefer a day. This covers requests such as “more FYP research today” and “reserve four hours for my assignment”; the proposed additions are still shown for approval before the calendar changes.
 
+When the preferred day is full, **Draft reallocation** may move an eligible one-off flexible block to another free day. It will never move fixed, personal, locked, pinned, or recurring blocks. Every move and new block is shown in the draft before it is applied, and the most recent applied reallocation can be undone from the Dashboard.
+
 Natural-language requests and AI-assisted reallocation are intentionally a future layer over this guarded scheduling core; see [SMART_TIME_ALLOCATION_PLAN.md](SMART_TIME_ALLOCATION_PLAN.md).
 
 ## Data and privacy

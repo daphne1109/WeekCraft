@@ -1,6 +1,7 @@
 import type { CalendarBlock, Commitment } from './planner-data'
 
 export type AllocationRequest = { focusCommitmentId?: string; reserveMinutes?: number; preferredDay?: number }
+export type ReallocationDraft = { additions: CalendarBlock[]; moves: Array<{ before: CalendarBlock; after: CalendarBlock }> }
 type AllocationInput = { blocks: CalendarBlock[]; commitments: Commitment[]; weekStart: string; startHour?: number; endHour?: number; request?: AllocationRequest }
 
 const priorityValue = { high: 3, medium: 2, low: 1 }
@@ -39,4 +40,38 @@ export function makeAllocationDrafts({ blocks, commitments, weekStart, startHour
     }
   }
   return proposed
+}
+
+const overlaps = (blocks: CalendarBlock[], day: number, start: number, end: number) => blocks.some((block) => block.day === day && start < block.end && end > block.start)
+const findFreeSlot = (blocks: CalendarBlock[], durationHours: number, days: number[], startHour: number, endHour: number) => {
+  for (const day of days) for (let start = startHour; start + durationHours <= endHour; start += .25) if (!overlaps(blocks, day, start, start + durationHours)) return { day, start, end: start + durationHours }
+  return undefined
+}
+
+/** Moves only unlocked, unpinned flexible blocks when a preferred day needs room. */
+export function makeReallocationDraft({ blocks, commitments, weekStart, request, startHour = 6, endHour = 23 }: Required<Pick<AllocationInput, 'blocks' | 'commitments' | 'weekStart' | 'request'>> & Pick<AllocationInput, 'startHour' | 'endHour'>): ReallocationDraft {
+  if (!request.focusCommitmentId || !request.reserveMinutes) return { additions: [], moves: [] }
+  const focus = commitments.find((item) => item.id === request.focusCommitmentId)
+  if (!focus) return { additions: [], moves: [] }
+  const preferredDays = request.preferredDay === undefined ? [0, 1, 2, 3, 4, 5, 6] : [request.preferredDay]
+  const otherDays = [0, 1, 2, 3, 4, 5, 6].filter((day) => !preferredDays.includes(day))
+  const score = (block: CalendarBlock) => priorityValue[commitments.find((item) => item.id === block.commitmentId)?.priority ?? 'low']
+  let candidates = blocks.filter((block) => preferredDays.includes(block.day) && (block.type === 'allocation' || block.type === 'buffer') && !block.locked && !block.pinned && !block.recurrenceTemplateId && block.commitmentId !== focus.id).sort((a, b) => score(a) - score(b))
+  const additions: CalendarBlock[] = [], moves: ReallocationDraft['moves'] = []
+  let working = [...blocks], remaining = request.reserveMinutes
+  while (remaining > 0) {
+    const chunk = Math.min(120, remaining) / 60
+    const slot = findFreeSlot([...working, ...additions], chunk, preferredDays, startHour, endHour)
+    if (slot) { additions.push({ id: crypto.randomUUID(), title: `${focus.name} focus`, commitmentId: focus.id, type: focus.id === 'buffer' ? 'buffer' : 'allocation', ...slot, weekStart }); remaining -= chunk * 60; continue }
+    const candidate = candidates.shift()
+    if (!candidate) break
+    const durationHours = (candidate.end - candidate.start)
+    const withoutCandidate = working.filter((block) => block.id !== candidate.id)
+    const destination = findFreeSlot([...withoutCandidate, ...additions], durationHours, otherDays, startHour, endHour)
+    if (!destination) continue
+    const after = { ...candidate, ...destination }
+    moves.push({ before: candidate, after })
+    working = [...withoutCandidate, after]
+  }
+  return { additions, moves }
 }

@@ -2,8 +2,8 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { defaultRoutineDefaults, seededData, STORAGE_KEY, timetableForWeek, type CalendarBlock, type Commitment, type PlannerData, type RepeatType, type RoutineDefaults } from './planner-data'
 import { Dashboard } from './Dashboard'
-import { makeAllocationDrafts } from './smart-allocation'
-import type { AllocationRequest } from './smart-allocation'
+import { makeAllocationDrafts, makeReallocationDraft } from './smart-allocation'
+import type { AllocationRequest, ReallocationDraft } from './smart-allocation'
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const CALENDAR_START = 6
@@ -62,6 +62,8 @@ function App() {
   const [routineDraft, setRoutineDraft] = useState<RoutineDefaults | null>(null)
   const [view, setView] = useState<'planner' | 'dashboard'>('planner')
   const [allocationDraft, setAllocationDraft] = useState<CalendarBlock[] | null>(null)
+  const [reallocationDraft, setReallocationDraft] = useState<ReallocationDraft | null>(null)
+  const [lastReallocation, setLastReallocation] = useState<CalendarBlock[] | null>(null)
   useEffect(() => { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)) }, [data])
   useEffect(() => { localStorage.setItem(ACTIVE_WEEK_KEY, activeWeek) }, [activeWeek])
   const isCurrentWeek = (block: CalendarBlock) => (block.weekStart ?? DEFAULT_WEEK) === activeWeek
@@ -275,6 +277,15 @@ function App() {
     setAllocationDraft(null)
     setView('planner')
   }
+  const createReallocationDraft = (request: AllocationRequest) => setReallocationDraft(makeReallocationDraft({ blocks: currentBlocks, commitments: data.commitments, weekStart: activeWeek, request }))
+  const applyReallocationDraft = () => {
+    if (!reallocationDraft || (!reallocationDraft.additions.length && !reallocationDraft.moves.length)) return
+    setLastReallocation([...data.blocks])
+    setData((current) => ({ ...current, blocks: [...current.blocks.map((block) => reallocationDraft.moves.find((move) => move.before.id === block.id)?.after ?? block), ...reallocationDraft.additions] }))
+    setReallocationDraft(null)
+    setView('planner')
+  }
+  const undoReallocation = () => { if (lastReallocation) { setData((current) => ({ ...current, blocks: lastReallocation })); setLastReallocation(null) } }
 
   if (view === 'dashboard') return <main className="app-shell">
     <header className="topbar">
@@ -282,8 +293,8 @@ function App() {
       <div className="week-switcher"><button onClick={() => setActiveWeek((week) => addDays(week, -7))} aria-label="Previous week">‹</button><strong>Week {isoWeek(activeWeek)}</strong><span>{shortDate(currentWeekDates[0])} — {shortDate(currentWeekDates[6])}</span><button onClick={() => setActiveWeek((week) => addDays(week, 7))} aria-label="Next week">›</button></div>
       <div className="topbar-actions"><button className="ghost-button nav-active" onClick={() => setView('planner')}>Calendar</button><button className="ghost-button">Dashboard</button><button className="avatar" aria-label="Profile">Y</button></div>
     </header>
-    <Dashboard commitments={data.commitments} blocks={currentBlocks} onAdjustTargets={() => setTargetEditorOpen(true)} onActualChange={updateActual} onAllocate={createAllocationDraft} />
-    <AnimatePresence>{targetEditorOpen && <TargetEditor commitments={data.commitments} onChange={updateTarget} onClose={() => setTargetEditorOpen(false)} />}{allocationDraft && <AllocationDraftDialog blocks={allocationDraft} commitments={data.commitments} onClose={() => setAllocationDraft(null)} onApply={applyAllocationDraft} />}</AnimatePresence>
+    <Dashboard commitments={data.commitments} blocks={currentBlocks} onAdjustTargets={() => setTargetEditorOpen(true)} onActualChange={updateActual} onAllocate={() => createAllocationDraft()} onReallocate={createReallocationDraft} onUndo={undoReallocation} canUndo={Boolean(lastReallocation)} />
+    <AnimatePresence>{targetEditorOpen && <TargetEditor commitments={data.commitments} onChange={updateTarget} onClose={() => setTargetEditorOpen(false)} />}{allocationDraft && <AllocationDraftDialog blocks={allocationDraft} commitments={data.commitments} onClose={() => setAllocationDraft(null)} onApply={applyAllocationDraft} />}{reallocationDraft && <ReallocationDialog draft={reallocationDraft} commitments={data.commitments} onClose={() => setReallocationDraft(null)} onApply={applyReallocationDraft} />}</AnimatePresence>
   </main>
 
   return <main className="app-shell">
@@ -333,7 +344,7 @@ function BlockEditor({ draft, commitments, onChange, onClose, onSave, onDelete }
     <label>Repeat<select value={draft.repeat ?? 'none'} onChange={(event) => update('repeat', event.target.value as RepeatType)}><option value="none">Does not repeat</option><option value="daily">Every day</option><option value="weekdays">Every weekday (Mon–Fri)</option><option value="weekly">Weekly on this day</option></select></label>
     <label>Commitment item<select value={draft.commitmentId ?? ''} onChange={(event) => update('commitmentId', event.target.value || undefined)}><option value="">No target / personal time</option>{commitments.map((commitment) => <option key={commitment.id} value={commitment.id}>{commitment.name}</option>)}</select></label>
     <div className="field-grid"><label>Start<select value={draft.start} onChange={(event) => update('start', Number(event.target.value))}>{TIME_OPTIONS.filter((time) => time < 24).map((time) => <option value={time} key={time}>{formatTime(time)}</option>)}</select></label><label>End<select value={draft.end} onChange={(event) => update('end', Number(event.target.value))}>{TIME_OPTIONS.filter((time) => time > draft.start && time <= draft.start + 16).map((time) => <option value={time} key={time}>{formatTime(time % 24)}{time >= 24 ? ' (+1)' : ''}</option>)}</select></label></div>
-    <label className="lock-row"><input type="checkbox" checked={Boolean(draft.locked)} onChange={(event) => update('locked', event.target.checked)} /> Lock this block</label>
+    <label className="lock-row"><input type="checkbox" checked={Boolean(draft.locked)} onChange={(event) => update('locked', event.target.checked)} /> Lock this block</label><label className="lock-row"><input type="checkbox" checked={Boolean(draft.pinned)} onChange={(event) => update('pinned', event.target.checked)} /> Keep this block in place during reallocation</label>
     <p className="editor-note">Duration: <strong>{draft.end > draft.start ? hours((draft.end - draft.start) * 60) : 'Choose a valid time range'}</strong> · Times snap to 15 minutes.</p>
     <div className="editor-actions">{draft.id && <button type="button" className="delete-button" disabled={draft.locked} onClick={onDelete}>Delete</button>}<span /><button type="button" className="ghost-button" onClick={onClose}>Cancel</button><button className="primary-button" disabled={!draft.title.trim() || draft.end <= draft.start}>Save block</button></div>
   </motion.form></motion.div>
@@ -377,6 +388,17 @@ function AllocationDraftDialog({ blocks, commitments, onClose, onApply }: { bloc
     <p className="target-intro">This draft fills free 15-minute slots from 06:00–23:00, prioritising high-priority items and earlier deadlines. It never moves fixed, locked, or existing blocks.</p>
     {blocks.length > 0 && <><p className="editor-note"><strong>{hours(total)}</strong> across {blocks.length} suggested focus blocks. You can cancel, then adjust targets or blocks before generating another draft.</p><div className="draft-list">{blocks.map((block) => <div key={block.id}><span className="color-dot" style={{ background: commitments.find((item) => item.id === block.commitmentId)?.color ?? '#728b70' }} /><strong>{block.title}</strong><span> · {DAYS[block.day]} {formatTime(block.start)}–{formatTime(block.end)}</span></div>)}</div></>}
     <div className="editor-actions"><span /><button type="button" className="ghost-button" onClick={onClose}>Discard draft</button>{blocks.length > 0 && <button className="primary-button" onClick={onApply}>Add {blocks.length} blocks</button>}</div>
+  </motion.section></motion.div>
+}
+function ReallocationDialog({ draft, commitments, onClose, onApply }: { draft: ReallocationDraft; commitments: Commitment[]; onClose: () => void; onApply: () => void }) {
+  const totalAdded = draft.additions.reduce((sum, block) => sum + blockMinutes(block), 0)
+  const hasChanges = draft.additions.length || draft.moves.length
+  const colourFor = (id?: string) => commitments.find((item) => item.id === id)?.color ?? '#728b70'
+  return <motion.div className="modal-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onMouseDown={onClose}><motion.section className="block-editor allocation-draft" initial={{ opacity: 0, y: 18, scale: .98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 12, scale: .98 }} onMouseDown={(event) => event.stopPropagation()}>
+    <div className="editor-head"><div><p className="eyebrow">REALLOCATION · DRAFT</p><h2>{hasChanges ? 'Review proposed changes' : 'No safe reallocation found'}</h2></div><button type="button" className="close-button" onClick={onClose}>×</button></div>
+    <p className="target-intro">Only unlocked, unpinned, one-off flexible blocks can move. Fixed classes, personal routines, locked blocks, and recurring events stay exactly where they are.</p>
+    {hasChanges && <><p className="editor-note"><strong>{hours(totalAdded)}</strong> reserved in {draft.additions.length} new block{draft.additions.length === 1 ? '' : 's'}{draft.moves.length ? ` · ${draft.moves.length} flexible block${draft.moves.length === 1 ? '' : 's'} moved` : ''}.</p><div className="draft-list change-list">{draft.moves.map((move) => <div key={move.before.id}><span className="color-dot" style={{ background: colourFor(move.before.commitmentId) }} /><strong>Move {move.before.title}</strong><span> · {DAYS[move.before.day]} {formatTime(move.before.start)} → {DAYS[move.after.day]} {formatTime(move.after.start)}</span></div>)}{draft.additions.map((block) => <div key={block.id}><span className="color-dot" style={{ background: colourFor(block.commitmentId) }} /><strong>Add {block.title}</strong><span> · {DAYS[block.day]} {formatTime(block.start)}–{formatTime(block.end)}</span></div>)}</div></>}
+    <div className="editor-actions"><span /><button type="button" className="ghost-button" onClick={onClose}>Discard draft</button>{hasChanges && <button className="primary-button" onClick={onApply}>Apply changes</button>}</div>
   </motion.section></motion.div>
 }
 export default App
