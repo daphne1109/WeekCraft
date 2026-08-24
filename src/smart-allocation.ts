@@ -1,18 +1,22 @@
 import type { CalendarBlock, Commitment } from './planner-data'
 
-type AllocationInput = { blocks: CalendarBlock[]; commitments: Commitment[]; weekStart: string; startHour?: number; endHour?: number }
+export type AllocationRequest = { focusCommitmentId?: string; reserveMinutes?: number; preferredDay?: number }
+type AllocationInput = { blocks: CalendarBlock[]; commitments: Commitment[]; weekStart: string; startHour?: number; endHour?: number; request?: AllocationRequest }
 
 const priorityValue = { high: 3, medium: 2, low: 1 }
 const duration = (block: CalendarBlock) => (block.end - block.start) * 60
 
 /** Pure scheduling core: it never mutates existing blocks and only returns a draft. */
-export function makeAllocationDrafts({ blocks, commitments, weekStart, startHour = 6, endHour = 23 }: AllocationInput): CalendarBlock[] {
+export function makeAllocationDrafts({ blocks, commitments, weekStart, startHour = 6, endHour = 23, request }: AllocationInput): CalendarBlock[] {
   const remaining = new Map(commitments.map((item) => [item.id, Math.max(0, item.targetMinutes - blocks.filter((block) => block.commitmentId === item.id && (block.type === 'allocation' || block.type === 'buffer')).reduce((sum, block) => sum + duration(block), 0))]))
-  const ordered = [...commitments].filter((item) => (remaining.get(item.id) ?? 0) > 0).sort((a, b) => priorityValue[b.priority] - priorityValue[a.priority] || (a.deadline ?? '9999').localeCompare(b.deadline ?? '9999'))
+  if (request?.focusCommitmentId && request.reserveMinutes) remaining.set(request.focusCommitmentId, (remaining.get(request.focusCommitmentId) ?? 0) + request.reserveMinutes)
+  const ordered = [...commitments].filter((item) => (remaining.get(item.id) ?? 0) > 0).sort((a, b) => Number(b.id === request?.focusCommitmentId) - Number(a.id === request?.focusCommitmentId) || priorityValue[b.priority] - priorityValue[a.priority] || (a.deadline ?? '9999').localeCompare(b.deadline ?? '9999'))
   const proposed: CalendarBlock[] = []
   for (const item of ordered) {
     let minutesLeft = remaining.get(item.id) ?? 0
-    for (let day = 0; day < 7 && minutesLeft > 0; day += 1) {
+    const days = request?.focusCommitmentId === item.id && request.preferredDay !== undefined ? [request.preferredDay, ...[0, 1, 2, 3, 4, 5, 6].filter((day) => day !== request.preferredDay)] : [0, 1, 2, 3, 4, 5, 6]
+    for (const day of days) {
+      if (minutesLeft <= 0) break
       for (let start = startHour; start < endHour && minutesLeft > 0; start += .25) {
         if ([...blocks, ...proposed].some((block) => block.day === day && start < block.end && start + .25 > block.start)) continue
         let end = start

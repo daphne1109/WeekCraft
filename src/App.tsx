@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { defaultRoutineDefaults, seededData, STORAGE_KEY, timetableForWeek, type CalendarBlock, type Commitment, type PlannerData, type RepeatType, type RoutineDefaults } from './planner-data'
 import { Dashboard } from './Dashboard'
 import { makeAllocationDrafts } from './smart-allocation'
+import type { AllocationRequest } from './smart-allocation'
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const CALENDAR_START = 6
@@ -267,7 +268,7 @@ function App() {
     if (block.recurrenceTemplateId) return
     setData((current) => ({ ...current, blocks: current.blocks.map((item) => item.id === block.id ? { ...item, actualMinutes, completed } : item) }))
   }
-  const createAllocationDraft = () => setAllocationDraft(makeAllocationDrafts({ blocks: currentBlocks, commitments: data.commitments, weekStart: activeWeek }))
+  const createAllocationDraft = (request?: AllocationRequest) => setAllocationDraft(makeAllocationDrafts({ blocks: currentBlocks, commitments: data.commitments, weekStart: activeWeek, request }))
   const applyAllocationDraft = () => {
     if (!allocationDraft?.length) return
     setData((current) => ({ ...current, blocks: [...current.blocks, ...allocationDraft] }))
