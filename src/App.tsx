@@ -13,7 +13,7 @@ const TIME_OPTIONS = Array.from({ length: 129 }, (_, index) => index / 4)
 type BlockDraft = Omit<CalendarBlock, 'id'> & { id?: string }
 type CommitmentDraft = Omit<Commitment, 'id'> & { id?: string }
 type SeriesScope = 'one' | 'following' | 'all'
-type SeriesAction = { block: CalendarBlock; operation: 'edit' | 'delete' }
+type SeriesAction = { block: CalendarBlock; operation: 'edit' | 'move' | 'delete' }
 
 function loadData(): PlannerData {
   try { const saved = localStorage.getItem(STORAGE_KEY); return saved ? JSON.parse(saved) as PlannerData : seededData } catch { return seededData }
@@ -141,9 +141,16 @@ function App() {
     const occurrenceKey = `${activeWeek}:${action.block.day}`
     setData((current) => {
       const templates = current.recurringBlocks ?? []
-      if (scope === 'all') return { ...current, recurringBlocks: templates.filter((block) => block.id !== templateId) }
-      if (scope === 'following') return { ...current, recurringBlocks: templates.map((block) => block.id === templateId ? { ...block, untilWeek: addDays(activeWeek, -7) } : block) }
-      return { ...current, recurringBlocks: templates.map((block) => block.id === templateId ? { ...block, excludedOccurrences: [...(block.excludedOccurrences ?? []), occurrenceKey] } : block) }
+      if (action.operation === 'delete') {
+        if (scope === 'all') return { ...current, recurringBlocks: templates.filter((block) => block.id !== templateId) }
+        if (scope === 'following') return { ...current, recurringBlocks: templates.map((block) => block.id === templateId ? { ...block, untilWeek: addDays(activeWeek, -7) } : block) }
+        return { ...current, recurringBlocks: templates.map((block) => block.id === templateId ? { ...block, excludedOccurrences: [...(block.excludedOccurrences ?? []), occurrenceKey] } : block) }
+      }
+      const template = templates.find((block) => block.id === templateId)
+      if (!template) return current
+      if (scope === 'all') return { ...current, recurringBlocks: templates.map((block) => block.id === templateId ? { ...action.block, id: templateId, weekStart: template.weekStart, untilWeek: template.untilWeek, excludedOccurrences: template.excludedOccurrences, recurrenceTemplateId: undefined } : block) }
+      if (scope === 'following') return { ...current, recurringBlocks: [...templates.map((block) => block.id === templateId ? { ...block, untilWeek: addDays(activeWeek, -7) } : block), { ...action.block, id: crypto.randomUUID(), weekStart: activeWeek, recurrenceTemplateId: undefined, excludedOccurrences: [] }] }
+      return { ...current, recurringBlocks: templates.map((block) => block.id === templateId ? { ...block, excludedOccurrences: [...(block.excludedOccurrences ?? []), occurrenceKey] } : block), blocks: [...current.blocks, { ...action.block, id: crypto.randomUUID(), weekStart: activeWeek, repeat: 'none', recurrenceTemplateId: undefined }] }
     })
     setSeriesAction(null)
   }
@@ -174,7 +181,11 @@ function App() {
     const block = currentBlocks.find((item) => item.id === draggedId)
     const commitment = data.commitments.find((item) => item.id === draggedCommitmentId)
     const preview = dragPreview
-    if (preview && block && !block.locked) persistCandidate({ ...block, day, start: preview.start, end: preview.end })
+    if (preview && block && !block.locked) {
+      const candidate = { ...block, day, start: preview.start, end: preview.end }
+      if (candidate.recurrenceTemplateId) setSeriesAction({ block: candidate, operation: 'move' })
+      else persistCandidate(candidate)
+    }
     if (preview && !block && commitment) persistCandidate({ id: crypto.randomUUID(), title: `${commitment.name} focus`, commitmentId: commitment.id, type: 'allocation', day, start: preview.start, end: preview.end, weekStart: activeWeek })
     setDraggedId(null)
     setDraggedCommitmentId(null)
@@ -274,7 +285,7 @@ function RoutineEditor({ draft, onChange, onClose, onSave }: { draft: RoutineDef
   </motion.section></motion.div>
 }
 function SeriesActionDialog({ action, onChoose, onClose }: { action: SeriesAction; onChoose: (scope: SeriesScope) => void; onClose: () => void }) {
-  const verb = action.operation === 'edit' ? 'Edit' : 'Delete'
+  const verb = action.operation === 'delete' ? 'Delete' : action.operation === 'move' ? 'Move' : 'Edit'
   return <motion.div className="modal-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onMouseDown={onClose}><motion.section className="block-editor series-dialog" initial={{ opacity: 0, y: 18, scale: .98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 12, scale: .98 }} onMouseDown={(event) => event.stopPropagation()}>
     <div className="editor-head"><div><p className="eyebrow">RECURRING EVENT</p><h2>{verb} recurring block</h2></div><button type="button" className="close-button" onClick={onClose}>×</button></div><p className="target-intro">Choose how broadly to apply this change to <strong>{action.block.title}</strong>.</p><div className="series-options"><button onClick={() => onChoose('one')}><strong>{verb} this event only</strong><span>Keep every other occurrence unchanged.</span></button><button onClick={() => onChoose('following')}><strong>{verb} this and following</strong><span>Apply the change from this week onward.</span></button><button onClick={() => onChoose('all')}><strong>{verb} all events</strong><span>Apply the change to the complete series.</span></button></div><div className="editor-actions"><span /><button type="button" className="ghost-button" onClick={onClose}>Cancel</button></div>
   </motion.section></motion.div>
