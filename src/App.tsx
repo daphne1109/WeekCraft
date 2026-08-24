@@ -3,7 +3,9 @@ import { useEffect, useMemo, useState } from 'react'
 import { seededData, STORAGE_KEY, timetableBlocks, type CalendarBlock, type Commitment, type PlannerData } from './planner-data'
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-const HOURS = Array.from({ length: 14 }, (_, index) => index + 8)
+const CALENDAR_START = 6
+const CALENDAR_END = 23
+const HOURS = Array.from({ length: CALENDAR_END - CALENDAR_START }, (_, index) => index + CALENDAR_START)
 const DAY_MINUTES = 24 * 60
 const TIME_OPTIONS = Array.from({ length: 129 }, (_, index) => index / 4)
 type BlockDraft = Omit<CalendarBlock, 'id'> & { id?: string }
@@ -82,8 +84,8 @@ function App() {
     setDraggedId(null)
     if (!block || block.locked) return
     const rect = event.currentTarget.getBoundingClientRect(), duration = block.end - block.start
-    const raw = 8 + ((event.clientY - rect.top) / rect.height) * HOURS.length
-    const start = Math.max(8, Math.min(22 - duration, Math.round(raw * 4) / 4))
+    const raw = CALENDAR_START + ((event.clientY - rect.top) / rect.height) * HOURS.length
+    const start = Math.max(CALENDAR_START, Math.min(CALENDAR_END - duration, Math.round(raw * 4) / 4))
     persistCandidate({ ...block, day, start, end: start + duration })
   }
   useEffect(() => {
@@ -91,8 +93,8 @@ function App() {
     const completeResize = (event: PointerEvent) => {
       const block = data.blocks.find((item) => item.id === resize.id)
       if (block) {
-        const raw = 8 + ((event.clientY - resize.top) / resize.height) * HOURS.length
-        const end = Math.max(block.start + .25, Math.min(22, Math.round(raw * 4) / 4))
+        const raw = CALENDAR_START + ((event.clientY - resize.top) / resize.height) * HOURS.length
+        const end = Math.max(block.start + .25, Math.min(CALENDAR_END, Math.round(raw * 4) / 4))
         persistCandidate({ ...block, end })
       }
       setResize(null)
@@ -117,9 +119,9 @@ function App() {
     <section className="planner-layout">
       <div className="calendar-card">
         <div className="calendar-toolbar"><div><h2>Weekly plan</h2><span>Asia/Singapore · 15-minute blocks</span></div><div className="legend"><i className="fixed-dot" /> Fixed <i className="flex-dot" /> Flexible <i className="personal-dot" /> Personal</div></div>
-        <div className="calendar-wrap"><div className="calendar-head"><div className="time-spacer" />{DAYS.map((day, index) => <button className={`day-head ${activeDay === index ? 'active' : ''}`} onClick={() => setActiveDay(index)} key={day}><span>{day}</span><b>{31 + index}</b></button>)}</div><div className="overnight-row"><span>Overnight</span>{DAYS.map((day, index) => <div key={day}>{data.blocks.filter((block) => block.day === index && block.end > 22).map((block) => <button key={block.id} onClick={() => openBlock(block)}>{block.title} · {hours(blockMinutes(block))}</button>)}</div>)}</div>
-          <div className="calendar-body"><div className="time-axis">{HOURS.map((hour) => <span key={hour}>{String(hour).padStart(2, '0')}:00</span>)}</div><div className="day-columns">{DAYS.map((day, dayIndex) => <div className={`day-column ${draggedId ? 'drop-target' : ''}`} onDoubleClick={() => openBlock(undefined, dayIndex)} onDragOver={(event) => event.preventDefault()} onDrop={(event) => moveBlock(event, dayIndex)} key={day}>{HOURS.map((hour) => <div className="hour-line" key={hour} />)}{data.blocks.filter((block) => block.day === dayIndex && block.start < 22).map((block) => {
-            const commitment = commitmentFor(block.commitmentId), top = ((block.start - 8) / HOURS.length) * 100, height = ((block.end - block.start) / HOURS.length) * 100
+        <div className="calendar-wrap"><div className="calendar-head"><div className="time-spacer" />{DAYS.map((day, index) => <button className={`day-head ${activeDay === index ? 'active' : ''}`} onClick={() => setActiveDay(index)} key={day}><span>{day}</span><b>{31 + index}</b></button>)}</div><div className="overnight-row"><span>Overnight</span>{DAYS.map((day, index) => <div key={day}>{data.blocks.filter((block) => block.day === index && block.end > CALENDAR_END).map((block) => <button key={block.id} onClick={() => openBlock(block)}>{block.title} · {hours(blockMinutes(block))}</button>)}</div>)}</div>
+          <div className="calendar-body"><div className="time-axis">{HOURS.map((hour) => <span key={hour}>{String(hour).padStart(2, '0')}:00</span>)}</div><div className="day-columns">{DAYS.map((day, dayIndex) => <div className={`day-column ${draggedId ? 'drop-target' : ''}`} onDoubleClick={() => openBlock(undefined, dayIndex)} onDragOver={(event) => event.preventDefault()} onDrop={(event) => moveBlock(event, dayIndex)} key={day}>{HOURS.map((hour) => <div className="hour-line" key={hour} />)}{data.blocks.filter((block) => block.day === dayIndex && block.start < CALENDAR_END).map((block) => {
+            const commitment = commitmentFor(block.commitmentId), top = ((block.start - CALENDAR_START) / HOURS.length) * 100, height = ((block.end - block.start) / HOURS.length) * 100
             return <motion.article layout draggable={!block.locked} onDragStart={() => setDraggedId(block.id)} onDragEnd={() => setDraggedId(null)} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ type: 'spring', stiffness: 320, damping: 26 }} className={`calendar-block ${block.type} ${block.locked ? 'is-locked' : ''}`} onClick={(event) => { event.stopPropagation(); openBlock(block) }} style={{ top: `${top}%`, height: `${height}%`, '--block-color': commitment?.color ?? '#8d8a79' } as React.CSSProperties} key={block.id}><strong>{block.title}</strong><span>{formatTime(block.start)} – {formatTime(block.end)} {block.locked ? '· 🔒' : ''}</span>{!block.locked && <button className="resize-handle" aria-label={`Resize ${block.title}`} onPointerDown={(event) => { event.stopPropagation(); const parent = event.currentTarget.parentElement?.parentElement; if (parent) setResize({ id: block.id, top: parent.getBoundingClientRect().top, height: parent.getBoundingClientRect().height }) }} />}</motion.article>
           })}</div>)}</div></div>
         </div>
