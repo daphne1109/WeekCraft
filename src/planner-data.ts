@@ -1,7 +1,7 @@
 export type BlockType = 'fixed' | 'allocation' | 'personal' | 'buffer'
 
 export type Commitment = { id: string; name: string; targetMinutes: number; color: string; priority: 'high' | 'medium' | 'low'; deadline?: string; remarks?: string }
-export type CalendarBlock = { id: string; title: string; commitmentId?: string; type: BlockType; day: number; start: number; end: number; locked?: boolean }
+export type CalendarBlock = { id: string; title: string; commitmentId?: string; type: BlockType; day: number; start: number; end: number; locked?: boolean; weekStart?: string }
 export type PlannerData = { commitments: Commitment[]; blocks: CalendarBlock[] }
 
 export const timetableBlocks: CalendarBlock[] = [
@@ -28,7 +28,7 @@ export const seededData: PlannerData = {
     { id: 'personal', name: 'Personal project', targetMinutes: 5 * 60, color: '#8b86b7', priority: 'low' },
     { id: 'buffer', name: 'Buffer', targetMinutes: 4 * 60, color: '#9d9b87', priority: 'medium' },
   ],
-  blocks: [
+  blocks: ([
     ...timetableBlocks,
     { id: 'b6', title: 'FYP research', commitmentId: 'fyp', type: 'allocation', day: 1, start: 14, end: 16 },
     { id: 'b7', title: 'FIT3181 revision', commitmentId: 'fit3181', type: 'allocation', day: 2, start: 18, end: 21 },
@@ -39,7 +39,7 @@ export const seededData: PlannerData = {
     { id: 'b12', title: 'Lunch', type: 'personal', day: 3, start: 12, end: 13 },
     { id: 'b13', title: 'Lunch', type: 'personal', day: 4, start: 12, end: 13 },
     { id: 'b14', title: 'Open buffer', commitmentId: 'buffer', type: 'buffer', day: 5, start: 10, end: 12 },
-  ],
+  ] as CalendarBlock[]).map((block) => ({ ...block, weekStart: '2026-08-31' })),
 }
 
 export const STORAGE_KEY = 'time-weaver-planner-v1'

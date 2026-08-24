@@ -7,6 +7,8 @@ const CALENDAR_START = 6
 const CALENDAR_END = 23
 const HOURS = Array.from({ length: CALENDAR_END - CALENDAR_START }, (_, index) => index + CALENDAR_START)
 const DAY_MINUTES = 24 * 60
+const DEFAULT_WEEK = '2026-08-31'
+const ACTIVE_WEEK_KEY = 'weekcraft-active-week'
 const TIME_OPTIONS = Array.from({ length: 129 }, (_, index) => index / 4)
 type BlockDraft = Omit<CalendarBlock, 'id'> & { id?: string }
 type CommitmentDraft = Omit<Commitment, 'id'> & { id?: string }
@@ -19,30 +21,40 @@ const blockMinutes = (block: CalendarBlock) => (block.end - block.start) * 60
 const formatTime = (value: number) => `${String(Math.floor(value)).padStart(2, '0')}:${String(Math.round((value % 1) * 60)).padStart(2, '0')}`
 const newDraft = (day: number): BlockDraft => ({ title: '', type: 'allocation', day, start: 9, end: 10 })
 const newCommitment = (): CommitmentDraft => ({ name: '', targetMinutes: 4 * 60, color: '#728b70', priority: 'medium' })
+const addDays = (week: string, days: number) => { const date = new Date(`${week}T00:00:00Z`); date.setUTCDate(date.getUTCDate() + days); return date.toISOString().slice(0, 10) }
+const weekDates = (week: string) => Array.from({ length: 7 }, (_, index) => new Date(`${addDays(week, index)}T00:00:00Z`))
+const shortDate = (date: Date) => date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+const dayNumber = (date: Date) => date.getUTCDate()
+const isoWeek = (week: string) => { const date = new Date(`${week}T00:00:00Z`); const day = date.getUTCDay() || 7; date.setUTCDate(date.getUTCDate() + 4 - day); const year = new Date(Date.UTC(date.getUTCFullYear(), 0, 1)); return Math.ceil((((date.getTime() - year.getTime()) / 86400000) + 1) / 7) }
 
 function App() {
   const [data, setData] = useState<PlannerData>(loadData)
   const [activeDay, setActiveDay] = useState(0)
+  const [activeWeek, setActiveWeek] = useState(() => localStorage.getItem(ACTIVE_WEEK_KEY) ?? DEFAULT_WEEK)
   const [draft, setDraft] = useState<BlockDraft | null>(null)
   const [draggedId, setDraggedId] = useState<string | null>(null)
   const [resize, setResize] = useState<{ id: string; top: number; height: number } | null>(null)
   const [commitmentDraft, setCommitmentDraft] = useState<CommitmentDraft | null>(null)
   const [targetEditorOpen, setTargetEditorOpen] = useState(false)
   useEffect(() => { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)) }, [data])
+  useEffect(() => { localStorage.setItem(ACTIVE_WEEK_KEY, activeWeek) }, [activeWeek])
+  const isCurrentWeek = (block: CalendarBlock) => (block.weekStart ?? DEFAULT_WEEK) === activeWeek
+  const currentBlocks = useMemo(() => data.blocks.filter(isCurrentWeek), [data.blocks, activeWeek])
+  const currentWeekDates = useMemo(() => weekDates(activeWeek), [activeWeek])
   const summary = useMemo(() => {
-    const sum = (types: string[]) => data.blocks.filter((block) => types.includes(block.type)).reduce((total, block) => total + blockMinutes(block), 0)
+    const sum = (types: string[]) => currentBlocks.filter((block) => types.includes(block.type)).reduce((total, block) => total + blockMinutes(block), 0)
     const fixed = sum(['fixed']), flexible = sum(['allocation', 'buffer']), personal = sum(['personal'])
-    const planned = Array.from({ length: 7 }, (_, day) => data.blocks.filter((block) => block.day === day).sort((a, b) => a.start - b.start).reduce<{ end: number; minutes: number }>((acc, block) => block.start >= acc.end ? { end: block.end, minutes: acc.minutes + (block.end - block.start) * 60 } : { end: Math.max(acc.end, block.end), minutes: acc.minutes + Math.max(0, block.end - acc.end) * 60 }, { end: 0, minutes: 0 }).minutes).reduce((total, minutes) => total + minutes, 0)
+    const planned = Array.from({ length: 7 }, (_, day) => currentBlocks.filter((block) => block.day === day).sort((a, b) => a.start - b.start).reduce<{ end: number; minutes: number }>((acc, block) => block.start >= acc.end ? { end: block.end, minutes: acc.minutes + (block.end - block.start) * 60 } : { end: Math.max(acc.end, block.end), minutes: acc.minutes + Math.max(0, block.end - acc.end) * 60 }, { end: 0, minutes: 0 }).minutes).reduce((total, minutes) => total + minutes, 0)
     return { fixed, flexible, personal, planned, free: 7 * DAY_MINUTES - planned }
-  }, [data.blocks])
+  }, [currentBlocks])
   const commitmentFor = (id?: string) => data.commitments.find((commitment) => commitment.id === id)
-  const scheduled = (commitment: Commitment) => data.blocks.filter((block) => block.commitmentId === commitment.id && (block.type === 'allocation' || block.type === 'buffer')).reduce((total, block) => total + blockMinutes(block), 0)
-  const fixedFor = (commitment: Commitment) => data.blocks.filter((block) => block.commitmentId === commitment.id && block.type === 'fixed').reduce((total, block) => total + blockMinutes(block), 0)
-  const resetPlanner = () => { if (window.confirm('Reset the planner to the seeded Week 36 example?')) setData(seededData) }
-  const clearSchedule = () => { if (window.confirm('Clear every calendar block while keeping your commitment items?')) setData((current) => ({ ...current, blocks: [] })) }
+  const scheduled = (commitment: Commitment) => currentBlocks.filter((block) => block.commitmentId === commitment.id && (block.type === 'allocation' || block.type === 'buffer')).reduce((total, block) => total + blockMinutes(block), 0)
+  const fixedFor = (commitment: Commitment) => currentBlocks.filter((block) => block.commitmentId === commitment.id && block.type === 'fixed').reduce((total, block) => total + blockMinutes(block), 0)
+  const resetPlanner = () => { if (window.confirm('Reset the planner to the seeded Week 36 example?')) { setData(seededData); setActiveWeek(DEFAULT_WEEK) } }
+  const clearSchedule = () => { if (window.confirm('Clear this week’s calendar blocks while keeping your commitment items?')) setData((current) => ({ ...current, blocks: current.blocks.filter((block) => !isCurrentWeek(block)) })) }
   const loadTimetable = () => {
     if (!window.confirm('Replace current fixed timetable blocks with the timetable from your Week 36 screenshot? Flexible blocks will be kept.')) return
-    setData((current) => ({ ...current, blocks: [...current.blocks.filter((block) => block.type !== 'fixed'), ...timetableBlocks] }))
+    setData((current) => ({ ...current, blocks: [...current.blocks.filter((block) => !isCurrentWeek(block) || block.type !== 'fixed'), ...timetableBlocks.map((block) => ({ ...block, weekStart: activeWeek }))] }))
   }
   const addRoutine = (kind: 'sleep' | 'lunch' | 'commute') => {
     const templates: Record<typeof kind, Omit<CalendarBlock, 'id'>[]> = {
@@ -50,10 +62,10 @@ function App() {
       lunch: DAYS.map((_, day) => ({ title: 'Lunch', type: 'personal', day, start: 12, end: 13 })),
       commute: [0, 1, 2, 3, 4].flatMap((day) => [{ title: 'Commute', type: 'personal' as const, day, start: 8, end: 8.5 }, { title: 'Commute', type: 'personal' as const, day, start: 17, end: 17.5 }]),
     }
-    setData((current) => ({ ...current, blocks: [...current.blocks, ...templates[kind].filter((template) => !current.blocks.some((block) => block.title === template.title && block.day === template.day && block.start === template.start && block.end === template.end)).map((template) => ({ ...template, id: crypto.randomUUID() }))] }))
+    setData((current) => ({ ...current, blocks: [...current.blocks, ...templates[kind].filter((template) => !currentBlocks.some((block) => block.title === template.title && block.day === template.day && block.start === template.start && block.end === template.end)).map((template) => ({ ...template, id: crypto.randomUUID(), weekStart: activeWeek }))] }))
   }
   const openBlock = (block?: CalendarBlock, day = activeDay) => setDraft(block ? { ...block } : newDraft(day))
-  const overlaps = (candidate: CalendarBlock) => data.blocks.some((block) => block.id !== candidate.id && block.day === candidate.day && candidate.start < block.end && candidate.end > block.start)
+  const overlaps = (candidate: CalendarBlock) => currentBlocks.some((block) => block.id !== candidate.id && block.day === candidate.day && candidate.start < block.end && candidate.end > block.start)
   const persistCandidate = (candidate: CalendarBlock) => {
     if (overlaps(candidate) && !window.confirm('This block overlaps an existing event. Keep the overlap?')) return false
     setData((current) => ({ ...current, blocks: current.blocks.some((block) => block.id === candidate.id) ? current.blocks.map((block) => block.id === candidate.id ? candidate : block) : [...current.blocks, candidate] }))
@@ -61,7 +73,7 @@ function App() {
   }
   const saveBlock = () => {
     if (!draft || !draft.title.trim() || draft.end <= draft.start) return
-    const next = { ...draft, id: draft.id ?? crypto.randomUUID(), title: draft.title.trim() } as CalendarBlock
+    const next = { ...draft, id: draft.id ?? crypto.randomUUID(), title: draft.title.trim(), weekStart: activeWeek } as CalendarBlock
     if (persistCandidate(next)) setDraft(null)
   }
   const deleteBlock = () => {
@@ -82,7 +94,7 @@ function App() {
   const updateTarget = (id: string, targetMinutes: number) => setData((current) => ({ ...current, commitments: current.commitments.map((item) => item.id === id ? { ...item, targetMinutes: Math.max(0, targetMinutes) } : item) }))
   const moveBlock = (event: React.DragEvent<HTMLDivElement>, day: number) => {
     event.preventDefault()
-    const block = data.blocks.find((item) => item.id === draggedId)
+    const block = currentBlocks.find((item) => item.id === draggedId)
     setDraggedId(null)
     if (!block || block.locked) return
     const rect = event.currentTarget.getBoundingClientRect(), duration = block.end - block.start
@@ -93,7 +105,7 @@ function App() {
   useEffect(() => {
     if (!resize) return
     const completeResize = (event: PointerEvent) => {
-      const block = data.blocks.find((item) => item.id === resize.id)
+      const block = currentBlocks.find((item) => item.id === resize.id)
       if (block) {
         const raw = CALENDAR_START + ((event.clientY - resize.top) / resize.height) * HOURS.length
         const end = Math.max(block.start + .25, Math.min(CALENDAR_END, Math.round(raw * 4) / 4))
@@ -103,13 +115,13 @@ function App() {
     }
     window.addEventListener('pointerup', completeResize)
     return () => window.removeEventListener('pointerup', completeResize)
-  }, [resize, data.blocks])
+  }, [resize, currentBlocks])
 
   return <main className="app-shell">
     <header className="topbar">
       <div className="brand"><span className="brand-mark">◒</span><span>Weekcraft</span></div>
-      <div className="week-switcher"><button aria-label="Previous week">‹</button><strong>Week 36</strong><span>31 Aug — 6 Sep 2026</span><button aria-label="Next week">›</button></div>
-      <div className="topbar-actions"><button className="ghost-button">Today</button><button className="avatar" aria-label="Profile">Y</button></div>
+      <div className="week-switcher"><button onClick={() => setActiveWeek((week) => addDays(week, -7))} aria-label="Previous week">‹</button><strong>Week {isoWeek(activeWeek)}</strong><span>{shortDate(currentWeekDates[0])} — {shortDate(currentWeekDates[6])}</span><button onClick={() => setActiveWeek((week) => addDays(week, 7))} aria-label="Next week">›</button></div>
+      <div className="topbar-actions"><button className="ghost-button" onClick={() => setActiveWeek(DEFAULT_WEEK)}>Week 36</button><button className="avatar" aria-label="Profile">Y</button></div>
     </header>
     <section className="intro-row">
       <div><p className="eyebrow">YOUR WEEK, AT A GLANCE</p><h1>Make room for what matters.</h1><p className="subtitle">Your fixed commitments are in. Now place your energy with intention.</p></div>
@@ -121,8 +133,8 @@ function App() {
     <section className="planner-layout">
       <div className="calendar-card">
         <div className="calendar-toolbar"><div><h2>Weekly plan</h2><span>Asia/Singapore · 15-minute blocks</span></div><div className="legend"><i className="fixed-dot" /> Fixed <i className="flex-dot" /> Flexible <i className="personal-dot" /> Personal</div></div>
-        <div className="calendar-wrap"><div className="calendar-head"><div className="time-spacer" />{DAYS.map((day, index) => <button className={`day-head ${activeDay === index ? 'active' : ''}`} onClick={() => setActiveDay(index)} key={day}><span>{day}</span><b>{31 + index}</b></button>)}</div><div className="overnight-row"><span>Overnight</span>{DAYS.map((day, index) => <div key={day}>{data.blocks.filter((block) => block.day === index && block.end > CALENDAR_END).map((block) => <button key={block.id} onClick={() => openBlock(block)}>{block.title} · {hours(blockMinutes(block))}</button>)}</div>)}</div>
-          <div className="calendar-body"><div className="time-axis">{HOURS.map((hour) => <span key={hour}>{String(hour).padStart(2, '0')}:00</span>)}</div><div className="day-columns">{DAYS.map((day, dayIndex) => <div className={`day-column ${draggedId ? 'drop-target' : ''}`} onDoubleClick={() => openBlock(undefined, dayIndex)} onDragOver={(event) => event.preventDefault()} onDrop={(event) => moveBlock(event, dayIndex)} key={day}>{HOURS.map((hour) => <div className="hour-line" key={hour} />)}{data.blocks.filter((block) => block.day === dayIndex && block.start < CALENDAR_END).map((block) => {
+        <div className="calendar-wrap"><div className="calendar-head"><div className="time-spacer" />{DAYS.map((day, index) => <button className={`day-head ${activeDay === index ? 'active' : ''}`} onClick={() => setActiveDay(index)} key={day}><span>{day}</span><b>{dayNumber(currentWeekDates[index])}</b></button>)}</div><div className="overnight-row"><span>Overnight</span>{DAYS.map((day, index) => <div key={day}>{currentBlocks.filter((block) => block.day === index && block.end > CALENDAR_END).map((block) => <button key={block.id} onClick={() => openBlock(block)}>{block.title} · {hours(blockMinutes(block))}</button>)}</div>)}</div>
+          <div className="calendar-body"><div className="time-axis">{HOURS.map((hour) => <span key={hour}>{String(hour).padStart(2, '0')}:00</span>)}</div><div className="day-columns">{DAYS.map((day, dayIndex) => <div className={`day-column ${draggedId ? 'drop-target' : ''}`} onDoubleClick={() => openBlock(undefined, dayIndex)} onDragOver={(event) => event.preventDefault()} onDrop={(event) => moveBlock(event, dayIndex)} key={day}>{HOURS.map((hour) => <div className="hour-line" key={hour} />)}{currentBlocks.filter((block) => block.day === dayIndex && block.start < CALENDAR_END).map((block) => {
             const commitment = commitmentFor(block.commitmentId), top = ((block.start - CALENDAR_START) / HOURS.length) * 100, height = ((block.end - block.start) / HOURS.length) * 100
             return <motion.article layout draggable={!block.locked} onDragStart={() => setDraggedId(block.id)} onDragEnd={() => setDraggedId(null)} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ type: 'spring', stiffness: 320, damping: 26 }} className={`calendar-block ${block.type} ${block.locked ? 'is-locked' : ''}`} onClick={(event) => { event.stopPropagation(); openBlock(block) }} style={{ top: `${top}%`, height: `${height}%`, '--block-color': commitment?.color ?? '#8d8a79' } as React.CSSProperties} key={block.id}><strong>{block.title}</strong><span>{formatTime(block.start)} – {formatTime(block.end)} {block.locked ? '· 🔒' : ''}</span>{!block.locked && <button className="resize-handle" aria-label={`Resize ${block.title}`} onPointerDown={(event) => { event.stopPropagation(); const parent = event.currentTarget.parentElement?.parentElement; if (parent) setResize({ id: block.id, top: parent.getBoundingClientRect().top, height: parent.getBoundingClientRect().height }) }} />}</motion.article>
           })}</div>)}</div></div>
