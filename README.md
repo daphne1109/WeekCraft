@@ -95,7 +95,7 @@ Fixed classes and meetings are deliberately separate. They appear as a `fixed` s
 
 ### Actual time and suggested allocation
 
-The calendar remains the source of truth for the plan; logging actual hours never silently reschedules it. Use the Dashboard to compare actual time against the plan, then choose **Draft a full-week plan** when you want to fill outstanding flexible targets. The current allocator is deterministic and local: it fills available 15-minute slots between 06:00 and 23:00, prioritising high-priority commitments and earlier deadlines. It produces a reviewable draft and does not overwrite existing, fixed, or locked events.
+The calendar remains the source of truth for the plan; logging actual hours never silently reschedules it. Use the Dashboard to compare actual time against the plan, then choose **Draft a full-week plan** when you want to fill outstanding flexible targets. The current allocator is deterministic and local: it fills available 15-minute slots between 06:00 and 23:00, prioritising high-priority commitments and earlier deadlines, while capping a single item at four hours per day. It produces a reviewable draft and does not overwrite existing, fixed, or locked events.
 
 For a personal adjustment, use **Give one thing more room**: choose an item, reserve extra hours, and optionally prefer a day. This covers requests such as “more FYP research today” and “reserve four hours for my assignment”; the proposed additions are still shown for approval before the calendar changes.
 
