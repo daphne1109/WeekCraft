@@ -4,6 +4,18 @@ export type Commitment = { id: string; name: string; targetMinutes: number; colo
 export type CalendarBlock = { id: string; title: string; commitmentId?: string; type: BlockType; day: number; start: number; end: number; locked?: boolean }
 export type PlannerData = { commitments: Commitment[]; blocks: CalendarBlock[] }
 
+export const timetableBlocks: CalendarBlock[] = [
+  { id: 'tt-fit3181-workshop', title: 'FIT3181 Workshop', commitmentId: 'fit3181', type: 'fixed', day: 0, start: 8, end: 10, locked: true },
+  { id: 'tt-fit3181-tutorial', title: 'FIT3181 Tutorial', commitmentId: 'fit3181', type: 'fixed', day: 1, start: 10, end: 12, locked: true },
+  { id: 'tt-fit3161-studio', title: 'FIT3161 Studio', commitmentId: 'fyp', type: 'fixed', day: 1, start: 15, end: 18, locked: true },
+  { id: 'tt-fit3143-workshop', title: 'FIT3143 Workshop', commitmentId: 'fit3143', type: 'fixed', day: 1, start: 18, end: 20, locked: true },
+  { id: 'tt-fit3154-workshop', title: 'FIT3154 Workshop', commitmentId: 'fit3154', type: 'fixed', day: 2, start: 9, end: 11, locked: true },
+  { id: 'tt-mumtec', title: 'MUMTEC Weekly Secretary Meeting', commitmentId: 'clubs', type: 'fixed', day: 2, start: 13, end: 14, locked: true },
+  { id: 'tt-fit3143-tutorial', title: 'FIT3143 Tutorial', commitmentId: 'fit3143', type: 'fixed', day: 3, start: 10, end: 12, locked: true },
+  { id: 'tt-fit3154-lab', title: 'FIT3154 Lab', commitmentId: 'fit3154', type: 'fixed', day: 3, start: 12, end: 14, locked: true },
+  { id: 'tt-fyp-meeting', title: 'FYP Weekly Meeting', commitmentId: 'fyp', type: 'fixed', day: 3, start: 20, end: 22, locked: true },
+]
+
 export const seededData: PlannerData = {
   commitments: [
     { id: 'fit3143', name: 'FIT3143', targetMinutes: 13 * 60, color: '#d87554', priority: 'high', remarks: 'Applied Assessment' },
@@ -17,11 +29,7 @@ export const seededData: PlannerData = {
     { id: 'buffer', name: 'Buffer', targetMinutes: 4 * 60, color: '#9d9b87', priority: 'medium' },
   ],
   blocks: [
-    { id: 'b1', title: 'FIT3143 lecture', commitmentId: 'fit3143', type: 'fixed', day: 0, start: 9, end: 11, locked: true },
-    { id: 'b2', title: 'FIT3161 meeting', commitmentId: 'fyp', type: 'fixed', day: 0, start: 14, end: 15, locked: true },
-    { id: 'b3', title: 'FIT3154 tutorial', commitmentId: 'fit3154', type: 'fixed', day: 1, start: 10, end: 12, locked: true },
-    { id: 'b4', title: 'FIT3181 workshop', commitmentId: 'fit3181', type: 'fixed', day: 2, start: 10, end: 12, locked: true },
-    { id: 'b5', title: 'FIT3143 studio', commitmentId: 'fit3143', type: 'fixed', day: 3, start: 13, end: 15, locked: true },
+    ...timetableBlocks,
     { id: 'b6', title: 'FYP research', commitmentId: 'fyp', type: 'allocation', day: 1, start: 14, end: 16 },
     { id: 'b7', title: 'FIT3181 revision', commitmentId: 'fit3181', type: 'allocation', day: 2, start: 18, end: 21 },
     { id: 'b8', title: 'Internship applications', commitmentId: 'internship', type: 'allocation', day: 4, start: 10, end: 12 },

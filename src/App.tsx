@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useMemo, useState } from 'react'
-import { seededData, STORAGE_KEY, type CalendarBlock, type Commitment, type PlannerData } from './planner-data'
+import { seededData, STORAGE_KEY, timetableBlocks, type CalendarBlock, type Commitment, type PlannerData } from './planner-data'
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const HOURS = Array.from({ length: 14 }, (_, index) => index + 8)
@@ -37,6 +37,10 @@ function App() {
   const fixedFor = (commitment: Commitment) => data.blocks.filter((block) => block.commitmentId === commitment.id && block.type === 'fixed').reduce((total, block) => total + blockMinutes(block), 0)
   const resetPlanner = () => { if (window.confirm('Reset the planner to the seeded Week 36 example?')) setData(seededData) }
   const clearSchedule = () => { if (window.confirm('Clear every calendar block while keeping your commitment items?')) setData((current) => ({ ...current, blocks: [] })) }
+  const loadTimetable = () => {
+    if (!window.confirm('Replace current fixed timetable blocks with the timetable from your Week 36 screenshot? Flexible blocks will be kept.')) return
+    setData((current) => ({ ...current, blocks: [...current.blocks.filter((block) => block.type !== 'fixed'), ...timetableBlocks] }))
+  }
   const addRoutine = (kind: 'sleep' | 'lunch' | 'commute') => {
     const templates: Record<typeof kind, Omit<CalendarBlock, 'id'>[]> = {
       sleep: DAYS.map((_, day) => ({ title: 'Sleep', type: 'personal', day, start: 23, end: 31 })),
@@ -105,7 +109,7 @@ function App() {
     </header>
     <section className="intro-row">
       <div><p className="eyebrow">YOUR WEEK, AT A GLANCE</p><h1>Make room for what matters.</h1><p className="subtitle">Your fixed commitments are in. Now place your energy with intention.</p></div>
-      <div className="intro-actions"><button className="ghost-button" onClick={clearSchedule}>Clear blocks</button><button className="ghost-button" onClick={resetPlanner}>↻ Reset example</button><button className="primary-button" onClick={() => openBlock()}>＋ Add block</button></div>
+      <div className="intro-actions"><button className="ghost-button" onClick={clearSchedule}>Clear blocks</button><button className="ghost-button" onClick={resetPlanner}>↻ Reset example</button><button className="ghost-button" onClick={loadTimetable}>↓ Load timetable</button><button className="primary-button" onClick={() => openBlock()}>＋ Add block</button></div>
     </section>
     <section className="stat-row" aria-label="Weekly totals">
       <Stat label="Fixed time" value={hours(summary.fixed)} detail="Classes & meetings" tone="blue" /><Stat label="Flexible time" value={hours(summary.flexible)} detail="Study, work & buffer" tone="coral" /><Stat label="Personal time" value={hours(summary.personal)} detail="Meals & routines" tone="lavender" /><Stat label="Free time" value={hours(summary.free)} detail="Still open this week" tone="sage" />
