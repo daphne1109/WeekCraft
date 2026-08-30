@@ -1,0 +1,32 @@
+import { motion } from 'motion/react'
+import type { CalendarBlock, Commitment, ExecutionStatus } from './planner-data'
+
+const mins = (b: CalendarBlock) => (b.end - b.start) * 60
+const hours = (n: number) => `${(n / 60).toFixed(n % 60 ? 1 : 0)}h`
+const clock = (n: number) => `${String(Math.floor(n)).padStart(2, '0')}:${String(Math.round((n % 1) * 60)).padStart(2, '0')}`
+const execution = (b: CalendarBlock) => b.execution ?? { status: b.completed ? 'completed' as const : (b.actualMinutes ?? 0) > 0 ? 'partial' as const : 'planned' as const, actualMinutes: b.actualMinutes }
+type Props = { date: string; blocks: CalendarBlock[]; commitments: Commitment[]; isPast: boolean; onDate: (date: string) => void; onReplan: () => void; onExecution: (block: CalendarBlock, update: Partial<NonNullable<CalendarBlock['execution']>>) => void }
+
+export function DayOverview({ date, blocks, commitments, isPast, onDate, onReplan, onExecution }: Props) {
+  const dayBlocks = blocks.sort((a, b) => a.start - b.start)
+  const flexible = dayBlocks.filter((b) => b.type === 'allocation' || b.type === 'buffer')
+  const planned = dayBlocks.reduce((n, b) => n + mins(b), 0), actual = flexible.reduce((n, b) => n + (execution(b).actualMinutes ?? 0), 0)
+  const finished = flexible.filter((b) => ['completed', 'partial'].includes(execution(b).status)).length
+  const ratings = flexible.map((b) => execution(b).productivity).filter((n): n is 1 | 2 | 3 | 4 | 5 => n !== undefined)
+  const perItem = commitments.map((item) => ({ item, planned: flexible.filter((b) => b.commitmentId === item.id).reduce((n, b) => n + mins(b), 0), actual: flexible.filter((b) => b.commitmentId === item.id).reduce((n, b) => n + (execution(b).actualMinutes ?? 0), 0) })).filter((x) => x.planned || x.actual)
+  const spread = [['Fixed', 'fixed'], ['Flexible', 'allocation'], ['Personal', 'personal'], ['Buffer', 'buffer']].map(([label, type]) => ({ label, value: dayBlocks.filter((b) => b.type === type).reduce((n, b) => n + mins(b), 0) }))
+  const averageRating = ratings.length ? ratings.reduce((a, b) => a + b, 0) / ratings.length : 0
+  return <motion.section className="day-page" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
+    <div className="insights-hero"><div><p className="eyebrow">DAY OVERVIEW</p><h1>Make today’s plan real.</h1><p>Record what happened, then use it to re-shape the time still ahead.</p></div><div className="insights-actions"><label className="date-picker">Review date<input type="date" value={date} onChange={(e) => onDate(e.target.value)} /></label>{!isPast && <button className="primary-button" onClick={onReplan}>↻ New plan from today</button>}</div></div>
+    {isPast && <p className="review-note">Past days are review-only. You can still inspect execution records.</p>}
+    <div className="insight-kpis"><Kpi label="Planned today" value={hours(planned)} detail={`${dayBlocks.length} calendar blocks`} /><Kpi label="Actual flexible time" value={hours(actual)} detail={`${hours(Math.max(0, flexible.reduce((n, b) => n + mins(b), 0) - actual))} not yet recorded`} /><Kpi label="Progress" value={`${flexible.length ? Math.round(finished / flexible.length * 100) : 0}%`} detail={ratings.length ? `${averageRating.toFixed(1)} / 5 productivity` : 'No ratings yet'} /></div>
+    <div className="day-grid"><section className="day-task-list"><div className="panel-head"><div><p className="eyebrow">EXECUTION</p><h2>Today’s blocks</h2></div><span>{dayBlocks.length} planned</span></div>{dayBlocks.length ? dayBlocks.map((block) => <Task key={block.id} block={block} isPast={isPast} onExecution={onExecution} />) : <p className="empty-state">Nothing is planned for this day.</p>}</section>
+    <aside className="day-insights"><section className="allocation-panel"><div className="panel-head"><div><p className="eyebrow">BY ITEM</p><h2>Planned vs actual</h2></div></div>{perItem.map(({ item, planned: target, actual: done }) => { const max = Math.max(target, done, 1); return <div className="mini-bar" key={item.id}><strong>{item.name}</strong><span><i style={{ width: `${target / max * 100}%`, background: item.color }} /><b style={{ width: `${done / max * 100}%`, background: item.color }} /></span><small>{hours(target)} / {hours(done)}</small></div> })}</section><section className="allocation-panel"><div className="panel-head"><div><p className="eyebrow">TIME SPREAD</p><h2>Where the day went</h2></div></div>{spread.map(({ label, value }) => <div className="spread-row" key={label}><span>{label}</span><b>{hours(value)}</b><i style={{ width: `${planned ? value / planned * 100 : 0}%` }} /></div>)}</section></aside></div>
+  </motion.section>
+}
+function Task({ block, isPast, onExecution }: { block: CalendarBlock; isPast: boolean; onExecution: Props['onExecution'] }) {
+  const e = execution(block), editable = !isPast && !block.recurrenceTemplateId && (block.type === 'allocation' || block.type === 'buffer')
+  const set = (update: Partial<NonNullable<CalendarBlock['execution']>>) => onExecution(block, update)
+  return <article className="day-task"><div className="task-time">{clock(block.start)}<span>{clock(block.end)}</span></div><div className="task-main"><strong>{block.title}</strong><span>{hours(mins(block))} planned · {block.type}</span></div>{editable ? <div className="task-fields"><label>Status<select value={e.status} onChange={(x) => set({ status: x.target.value as ExecutionStatus })}>{['planned', 'in-progress', 'completed', 'partial', 'skipped'].map((s) => <option key={s}>{s}</option>)}</select></label><label>Actual h<input type="number" min="0" step="0.25" value={(e.actualMinutes ?? 0) / 60} onChange={(x) => set({ actualMinutes: Math.max(0, Number(x.target.value) * 60) })} /></label><label>Rating<select value={e.productivity ?? ''} onChange={(x) => set({ productivity: x.target.value ? Number(x.target.value) as 1 | 2 | 3 | 4 | 5 : undefined })}><option value="">–</option>{[1, 2, 3, 4, 5].map((n) => <option value={n} key={n}>{n}/5</option>)}</select></label><label className="task-note">Remark<input value={e.remark ?? ''} placeholder="Optional note" onChange={(x) => set({ remark: x.target.value || undefined })} /></label></div> : <span className="task-readonly">{e.status}{e.actualMinutes ? ` · ${hours(e.actualMinutes)} actual` : ''}</span>}</article>
+}
+function Kpi({ label, value, detail }: { label: string; value: string; detail: string }) { return <article className="insight-kpi"><p>{label}</p><strong>{value}</strong><span>{detail}</span></article> }

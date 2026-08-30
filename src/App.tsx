@@ -1,9 +1,11 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { defaultRoutineDefaults, defaultSchedulingPreferences, seededData, STORAGE_KEY, timetableForWeek, type CalendarBlock, type Commitment, type PlannerData, type RepeatType, type RoutineDefaults, type SchedulingPreferences } from './planner-data'
+import { defaultRoutineDefaults, defaultSchedulingPreferences, seededData, STORAGE_KEY, timetableForWeek, type CalendarBlock, type Commitment, type PlannerData, type RepeatType, type RoutineDefaults, type SchedulingPreferences, type PlanSnapshot } from './planner-data'
 import { Dashboard } from './Dashboard'
-import { makeAllocationDrafts, makeCatchUpDrafts, makeReallocationDraft } from './smart-allocation'
-import type { AllocationRequest, ReallocationDraft } from './smart-allocation'
+import { DayOverview } from './DayOverview'
+import { PlanHistory, ReplanDialog, ReplanReview } from './PlanHistory'
+import { makeAllocationDrafts, makeCatchUpDrafts, makeReallocationDraft, makeReplanDraft } from './smart-allocation'
+import type { AllocationRequest, ReallocationDraft, ReplanDraft } from './smart-allocation'
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const CALENDAR_START = 6
@@ -18,7 +20,7 @@ type SeriesScope = 'one' | 'following' | 'all'
 type SeriesAction = { block: CalendarBlock; operation: 'edit' | 'move' | 'resize' | 'delete' }
 
 function loadData(): PlannerData {
-  try { const saved = localStorage.getItem(STORAGE_KEY); return saved ? JSON.parse(saved) as PlannerData : seededData } catch { return seededData }
+  try { const saved = localStorage.getItem(STORAGE_KEY); if (!saved) return seededData; const loaded = JSON.parse(saved) as PlannerData; return { ...loaded, planSnapshots: loaded.planSnapshots ?? [], blocks: loaded.blocks.map((block) => block.execution ? block : { ...block, execution: block.completed ? { status: 'completed', actualMinutes: block.actualMinutes ?? (block.end - block.start) * 60 } : (block.actualMinutes ?? 0) > 0 ? { status: 'partial', actualMinutes: block.actualMinutes } : undefined }) } } catch { return seededData }
 }
 const hours = (minutes: number) => `${minutes / 60}h`
 const blockMinutes = (block: CalendarBlock) => (block.end - block.start) * 60
@@ -62,10 +64,13 @@ function App() {
   const [targetEditorOpen, setTargetEditorOpen] = useState(false)
   const [routineDraft, setRoutineDraft] = useState<RoutineDefaults | null>(null)
   const [preferencesDraft, setPreferencesDraft] = useState<SchedulingPreferences | null>(null)
-  const [view, setView] = useState<'planner' | 'dashboard'>('planner')
+  const [view, setView] = useState<'planner' | 'dashboard' | 'day' | 'plans'>('planner')
   const [allocationDraft, setAllocationDraft] = useState<CalendarBlock[] | null>(null)
   const [reallocationDraft, setReallocationDraft] = useState<ReallocationDraft | null>(null)
   const [lastReallocation, setLastReallocation] = useState<CalendarBlock[] | null>(null)
+  const [replanOpen, setReplanOpen] = useState(false)
+  const [replanInput, setReplanInput] = useState<{ days: number; reason: string; targets: Record<string, number> } | null>(null)
+  const [replanDraft, setReplanDraft] = useState<ReplanDraft | null>(null)
   useEffect(() => { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)) }, [data])
   useEffect(() => { localStorage.setItem(ACTIVE_WEEK_KEY, activeWeek) }, [activeWeek])
   useEffect(() => { const interval = window.setInterval(() => setCurrentTime(singaporeNow()), 60000); return () => window.clearInterval(interval) }, [])
@@ -292,26 +297,55 @@ function App() {
     setView('planner')
   }
   const undoReallocation = () => { if (lastReallocation) { setData((current) => ({ ...current, blocks: lastReallocation })); setLastReallocation(null) } }
+  const openReplan = () => { const now = singaporeNow(); setCurrentTime(now); setActiveWeek(now.weekStart); setActiveDay(now.day); setReplanOpen(true) }
+  const reviewReplan = (days: number, reason: string, targets: Record<string, number>) => {
+    const now = singaporeNow(), allowedDays = Array.from({ length: Math.min(days, 7 - now.day) }, (_, index) => now.day + index)
+    setReplanInput({ days, reason, targets }); setReplanDraft(makeReplanDraft({ blocks: currentBlocks, commitments: data.commitments, weekStart: now.weekStart, startHour: schedulingPreferences.focusStart, endHour: schedulingPreferences.focusEnd, maxDailyMinutes: schedulingPreferences.dailyFlexibleMinutes, allowedDays, requestedMinutesByItem: targets })); setReplanOpen(false)
+  }
+  const applyReplan = () => {
+    if (!replanDraft || !replanInput) return
+    const now = singaporeNow(), allowedDays = Array.from({ length: Math.min(replanInput.days, 7 - now.day) }, (_, index) => now.day + index)
+    setLastReallocation([...data.blocks])
+    setData((current) => {
+      const before = current.blocks.filter((block) => (block.weekStart ?? DEFAULT_WEEK) === now.weekStart && allowedDays.includes(block.day))
+      const nextBlocks = [...current.blocks.filter((block) => !replanDraft.removals.some((removed) => removed.id === block.id)), ...replanDraft.additions]
+      const after = nextBlocks.filter((block) => (block.weekStart ?? DEFAULT_WEEK) === now.weekStart && allowedDays.includes(block.day))
+      const summarize = (block: CalendarBlock) => ({ id: block.id, title: block.title, commitmentId: block.commitmentId, day: block.day, start: block.start, end: block.end })
+      const snapshot: PlanSnapshot = { id: crypto.randomUUID(), createdAt: new Date().toISOString(), rangeStart: addDays(now.weekStart, now.day), rangeEnd: addDays(now.weekStart, allowedDays.at(-1) ?? now.day), reason: replanInput.reason || undefined, requestedMinutesByItem: replanInput.targets, beforeBlocks: before, afterBlocks: after, added: replanDraft.additions.map(summarize), removed: replanDraft.removals.map(summarize), moved: [], unresolvedMinutesByItem: replanDraft.unresolvedMinutesByItem }
+      return { ...current, blocks: nextBlocks, planSnapshots: [snapshot, ...(current.planSnapshots ?? [])] }
+    })
+    setReplanDraft(null); setReplanInput(null); setView('planner')
+  }
+  const updateExecution = (block: CalendarBlock, update: Partial<NonNullable<CalendarBlock['execution']>>) => {
+    if (block.recurrenceTemplateId) return
+    setData((current) => ({ ...current, blocks: current.blocks.map((item) => item.id === block.id ? (() => { const execution = { status: item.completed ? 'completed' as const : (item.actualMinutes ?? 0) ? 'partial' as const : 'planned' as const, actualMinutes: item.actualMinutes, ...item.execution, ...update }; return { ...item, execution, actualMinutes: execution.actualMinutes ?? 0, completed: execution.status === 'completed' } })() : item) }))
+  }
+  const selectDayDate = (date: string) => { const day = (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7; setActiveWeek(addDays(date, -day)); setActiveDay(day) }
+  const activeDate = addDays(activeWeek, activeDay)
+  const replanProtectedMinutes = currentBlocks.filter((block) => block.day >= singaporeNow().day && (block.type === 'fixed' || block.type === 'personal' || block.locked || block.pinned || block.recurrenceTemplateId || ['completed', 'partial'].includes(block.execution?.status ?? (block.completed ? 'completed' : (block.actualMinutes ?? 0) ? 'partial' : 'planned')))).reduce((sum, block) => sum + blockMinutes(block), 0)
 
+  const navigation = <div className="topbar-actions"><button className={`ghost-button ${view === 'planner' ? 'nav-active' : ''}`} onClick={() => setView('planner')}>Calendar</button><button className={`ghost-button ${view === 'day' ? 'nav-active' : ''}`} onClick={() => { goToday(); setView('day') }}>Today</button><button className={`ghost-button ${view === 'dashboard' ? 'nav-active' : ''}`} onClick={() => setView('dashboard')}>Dashboard</button><button className={`ghost-button ${view === 'plans' ? 'nav-active' : ''}`} onClick={() => setView('plans')}>Plans</button><button className="avatar" aria-label="Profile">Y</button></div>
+  if (view === 'day') return <main className="app-shell"><header className="topbar"><div className="brand"><span className="brand-mark">◒</span><span>Weekcraft</span></div><div className="week-switcher"><strong>{shortDate(new Date(`${activeDate}T00:00:00Z`))}</strong><span>Asia/Singapore</span></div>{navigation}</header><DayOverview date={activeDate} blocks={currentBlocks.filter((block) => block.day === activeDay)} commitments={data.commitments} isPast={activeDate < addDays(currentTime.weekStart, currentTime.day)} onDate={selectDayDate} onReplan={openReplan} onExecution={updateExecution} /><AnimatePresence>{replanOpen && <ReplanDialog commitments={data.commitments} protectedMinutes={replanProtectedMinutes} maxDays={Math.max(1, 7 - singaporeNow().day)} onClose={() => setReplanOpen(false)} onReview={reviewReplan} />}{replanDraft && <ReplanReview removals={replanDraft.removals} additions={replanDraft.additions} unresolved={replanDraft.unresolvedMinutesByItem} onBack={() => { setReplanDraft(null); setReplanOpen(true) }} onApply={applyReplan} />}</AnimatePresence></main>
+  if (view === 'plans') return <main className="app-shell"><header className="topbar"><div className="brand"><span className="brand-mark">◒</span><span>Weekcraft</span></div><div className="week-switcher"><strong>Plan archive</strong><span>Local-first history</span></div>{navigation}</header><PlanHistory snapshots={data.planSnapshots ?? []} commitments={data.commitments} /></main>
   if (view === 'dashboard') return <main className="app-shell">
     <header className="topbar">
       <div className="brand"><span className="brand-mark">◒</span><span>Weekcraft</span></div>
       <div className="week-switcher"><button onClick={() => setActiveWeek((week) => addDays(week, -7))} aria-label="Previous week">‹</button><strong>Week {isoWeek(activeWeek)}</strong><span>{shortDate(currentWeekDates[0])} — {shortDate(currentWeekDates[6])}</span><button className="today-button" onClick={goToday}>Today</button><button onClick={() => setActiveWeek((week) => addDays(week, 7))} aria-label="Next week">›</button></div>
-      <div className="topbar-actions"><button className="ghost-button nav-active" onClick={() => setView('planner')}>Calendar</button><button className="ghost-button">Dashboard</button><button className="avatar" aria-label="Profile">Y</button></div>
+      {navigation}
     </header>
-    <Dashboard commitments={data.commitments} blocks={currentBlocks} preferences={schedulingPreferences} onPreferences={() => setPreferencesDraft({ ...schedulingPreferences })} onAdjustTargets={() => setTargetEditorOpen(true)} onActualChange={updateActual} onAllocate={() => createAllocationDraft()} onCatchUp={createCatchUpDraft} onReallocate={createReallocationDraft} onUndo={undoReallocation} canUndo={Boolean(lastReallocation)} />
-    <AnimatePresence>{targetEditorOpen && <TargetEditor commitments={data.commitments} onChange={updateTarget} onClose={() => setTargetEditorOpen(false)} />}{preferencesDraft && <SchedulingPreferencesEditor draft={preferencesDraft} onChange={setPreferencesDraft} onClose={() => setPreferencesDraft(null)} onSave={() => { setData((current) => ({ ...current, schedulingPreferences: preferencesDraft })); setPreferencesDraft(null) }} />}{allocationDraft && <AllocationDraftDialog blocks={allocationDraft} commitments={data.commitments} onClose={() => setAllocationDraft(null)} onApply={applyAllocationDraft} />}{reallocationDraft && <ReallocationDialog draft={reallocationDraft} commitments={data.commitments} onClose={() => setReallocationDraft(null)} onApply={applyReallocationDraft} />}</AnimatePresence>
+    <Dashboard commitments={data.commitments} blocks={currentBlocks} preferences={schedulingPreferences} onPreferences={() => setPreferencesDraft({ ...schedulingPreferences })} onAdjustTargets={() => setTargetEditorOpen(true)} onActualChange={updateActual} onAllocate={() => createAllocationDraft()} onCatchUp={createCatchUpDraft} onReallocate={createReallocationDraft} onUndo={undoReallocation} canUndo={Boolean(lastReallocation)} onReplan={openReplan} />
+    <AnimatePresence>{targetEditorOpen && <TargetEditor commitments={data.commitments} onChange={updateTarget} onClose={() => setTargetEditorOpen(false)} />}{preferencesDraft && <SchedulingPreferencesEditor draft={preferencesDraft} onChange={setPreferencesDraft} onClose={() => setPreferencesDraft(null)} onSave={() => { setData((current) => ({ ...current, schedulingPreferences: preferencesDraft })); setPreferencesDraft(null) }} />}{allocationDraft && <AllocationDraftDialog blocks={allocationDraft} commitments={data.commitments} onClose={() => setAllocationDraft(null)} onApply={applyAllocationDraft} />}{reallocationDraft && <ReallocationDialog draft={reallocationDraft} commitments={data.commitments} onClose={() => setReallocationDraft(null)} onApply={applyReallocationDraft} />}{replanOpen && <ReplanDialog commitments={data.commitments} protectedMinutes={replanProtectedMinutes} maxDays={Math.max(1, 7 - singaporeNow().day)} onClose={() => setReplanOpen(false)} onReview={reviewReplan} />}{replanDraft && <ReplanReview removals={replanDraft.removals} additions={replanDraft.additions} unresolved={replanDraft.unresolvedMinutesByItem} onBack={() => { setReplanDraft(null); setReplanOpen(true) }} onApply={applyReplan} />}</AnimatePresence>
   </main>
 
   return <main className="app-shell">
     <header className="topbar">
       <div className="brand"><span className="brand-mark">◒</span><span>Weekcraft</span></div>
       <div className="week-switcher"><button onClick={() => setActiveWeek((week) => addDays(week, -7))} aria-label="Previous week">‹</button><strong>Week {isoWeek(activeWeek)}</strong><span>{shortDate(currentWeekDates[0])} — {shortDate(currentWeekDates[6])}</span><button className="today-button" onClick={goToday}>Today</button><button onClick={() => setActiveWeek((week) => addDays(week, 7))} aria-label="Next week">›</button></div>
-      <div className="topbar-actions"><button className="ghost-button nav-active">Calendar</button><button className="ghost-button" onClick={() => setView('dashboard')}>Dashboard</button><button className="ghost-button" onClick={() => setActiveWeek(DEFAULT_WEEK)}>Week 36</button><button className="avatar" aria-label="Profile">Y</button></div>
+      {navigation}
     </header>
     <section className="intro-row">
       <div><p className="eyebrow">YOUR WEEK, AT A GLANCE</p><h1>Make room for what matters.</h1><p className="subtitle">Your fixed commitments are in. Now place your energy with intention.</p></div>
-      <div className="intro-actions"><button className="ghost-button" onClick={exportPlanner}>Export JSON</button><button className="ghost-button" onClick={() => importInput.current?.click()}>Import JSON</button><input ref={importInput} className="visually-hidden" type="file" accept="application/json,.json" onChange={(event) => { importPlanner(event.target.files?.[0]); event.target.value = '' }} /><button className="ghost-button" onClick={clearSchedule}>Clear blocks</button><button className="ghost-button" onClick={resetPlanner}>↻ Reset example</button><button className="ghost-button" onClick={loadTimetable}>↓ Load timetable</button><button className="primary-button" onClick={() => openBlock()}>＋ Add block</button></div>
+      <div className="intro-actions"><button className="ghost-button" onClick={openReplan}>↻ New plan from today</button><button className="ghost-button" onClick={exportPlanner}>Export JSON</button><button className="ghost-button" onClick={() => importInput.current?.click()}>Import JSON</button><input ref={importInput} className="visually-hidden" type="file" accept="application/json,.json" onChange={(event) => { importPlanner(event.target.files?.[0]); event.target.value = '' }} /><button className="ghost-button" onClick={clearSchedule}>Clear blocks</button><button className="ghost-button" onClick={resetPlanner}>↻ Reset example</button><button className="ghost-button" onClick={loadTimetable}>↓ Load timetable</button><button className="primary-button" onClick={() => openBlock()}>＋ Add block</button></div>
     </section>
     <section className="stat-row" aria-label="Weekly totals">
       <Stat label="Fixed time" value={hours(summary.fixed)} detail="Classes & meetings" tone="blue" /><Stat label="Flexible time" value={hours(summary.flexible)} detail="Study, work & buffer" tone="coral" /><Stat label="Personal time" value={hours(summary.personal)} detail="Meals & routines" tone="lavender" /><Stat label="Remaining capacity" value={hours(summary.free)} detail="Of your 84h weekly allowance" tone="sage" />
@@ -337,7 +371,7 @@ function App() {
         <section className="tip-card"><span>⌁</span><p><strong>Start small.</strong> Add your recurring basics first, then protect the work that needs deep focus.</p></section>
       </aside>
     </section>
-    <AnimatePresence>{draft && <BlockEditor draft={draft} commitments={data.commitments} onChange={setDraft} onClose={() => setDraft(null)} onSave={saveBlock} onDelete={deleteBlock} />}{commitmentDraft && <CommitmentEditor draft={commitmentDraft} onChange={setCommitmentDraft} onClose={() => setCommitmentDraft(null)} onSave={saveCommitment} onDelete={deleteCommitment} />}{targetEditorOpen && <TargetEditor commitments={data.commitments} onChange={updateTarget} onClose={() => setTargetEditorOpen(false)} />}{routineDraft && <RoutineEditor draft={routineDraft} onChange={setRoutineDraft} onClose={() => setRoutineDraft(null)} onSave={() => { setData((current) => ({ ...current, routineDefaults: routineDraft })); setRoutineDraft(null) }} />}{seriesAction && <SeriesActionDialog action={seriesAction} onChoose={chooseSeriesAction} onClose={() => setSeriesAction(null)} />}{allocationDraft && <AllocationDraftDialog blocks={allocationDraft} commitments={data.commitments} onClose={() => setAllocationDraft(null)} onApply={applyAllocationDraft} />}{contextMenu && <motion.menu className="context-menu" initial={{ opacity: 0, scale: .96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: .96 }} style={{ left: Math.min(contextMenu.x, window.innerWidth - 190), top: Math.min(contextMenu.y, window.innerHeight - 155) }}><button onClick={() => { openBlock(contextMenu.block); setContextMenu(null) }}>Edit block</button><button onClick={() => { persistCandidate({ ...contextMenu.block, locked: !contextMenu.block.locked }); setContextMenu(null) }}>{contextMenu.block.locked ? 'Unlock block' : 'Lock block'}</button><button className="context-delete" disabled={contextMenu.block.locked} onClick={() => { if (contextMenu.block.recurrenceTemplateId) { setSeriesAction({ block: contextMenu.block, operation: 'delete' }); setContextMenu(null) } else deleteContextBlock() }}>Delete {contextMenu.block.recurrenceTemplateId ? 'series' : 'block'}</button></motion.menu>}</AnimatePresence>
+    <AnimatePresence>{draft && <BlockEditor draft={draft} commitments={data.commitments} onChange={setDraft} onClose={() => setDraft(null)} onSave={saveBlock} onDelete={deleteBlock} />}{commitmentDraft && <CommitmentEditor draft={commitmentDraft} onChange={setCommitmentDraft} onClose={() => setCommitmentDraft(null)} onSave={saveCommitment} onDelete={deleteCommitment} />}{targetEditorOpen && <TargetEditor commitments={data.commitments} onChange={updateTarget} onClose={() => setTargetEditorOpen(false)} />}{routineDraft && <RoutineEditor draft={routineDraft} onChange={setRoutineDraft} onClose={() => setRoutineDraft(null)} onSave={() => { setData((current) => ({ ...current, routineDefaults: routineDraft })); setRoutineDraft(null) }} />}{seriesAction && <SeriesActionDialog action={seriesAction} onChoose={chooseSeriesAction} onClose={() => setSeriesAction(null)} />}{allocationDraft && <AllocationDraftDialog blocks={allocationDraft} commitments={data.commitments} onClose={() => setAllocationDraft(null)} onApply={applyAllocationDraft} />}{replanOpen && <ReplanDialog commitments={data.commitments} protectedMinutes={replanProtectedMinutes} maxDays={Math.max(1, 7 - singaporeNow().day)} onClose={() => setReplanOpen(false)} onReview={reviewReplan} />}{replanDraft && <ReplanReview removals={replanDraft.removals} additions={replanDraft.additions} unresolved={replanDraft.unresolvedMinutesByItem} onBack={() => { setReplanDraft(null); setReplanOpen(true) }} onApply={applyReplan} />}{contextMenu && <motion.menu className="context-menu" initial={{ opacity: 0, scale: .96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: .96 }} style={{ left: Math.min(contextMenu.x, window.innerWidth - 190), top: Math.min(contextMenu.y, window.innerHeight - 155) }}><button onClick={() => { openBlock(contextMenu.block); setContextMenu(null) }}>Edit block</button><button onClick={() => { persistCandidate({ ...contextMenu.block, locked: !contextMenu.block.locked }); setContextMenu(null) }}>{contextMenu.block.locked ? 'Unlock block' : 'Lock block'}</button><button className="context-delete" disabled={contextMenu.block.locked} onClick={() => { if (contextMenu.block.recurrenceTemplateId) { setSeriesAction({ block: contextMenu.block, operation: 'delete' }); setContextMenu(null) } else deleteContextBlock() }}>Delete {contextMenu.block.recurrenceTemplateId ? 'series' : 'block'}</button></motion.menu>}</AnimatePresence>
   </main>
 }
 function Stat({ label, value, detail, tone }: { label: string; value: string; detail: string; tone: string }) { return <article className={`stat ${tone}`}><p>{label}</p><strong>{value}</strong><span>{detail}</span></article> }

@@ -2,7 +2,7 @@ import type { CalendarBlock, Commitment } from './planner-data'
 
 export type AllocationRequest = { focusCommitmentId?: string; reserveMinutes?: number; preferredDay?: number }
 export type ReallocationDraft = { additions: CalendarBlock[]; moves: Array<{ before: CalendarBlock; after: CalendarBlock }> }
-type AllocationInput = { blocks: CalendarBlock[]; commitments: Commitment[]; weekStart: string; startHour?: number; endHour?: number; maxDailyMinutes?: number; request?: AllocationRequest; explicitMinutesByCommitment?: Record<string, number> }
+type AllocationInput = { blocks: CalendarBlock[]; commitments: Commitment[]; weekStart: string; startHour?: number; endHour?: number; maxDailyMinutes?: number; request?: AllocationRequest; explicitMinutesByCommitment?: Record<string, number>; allowedDays?: number[] }
 
 const priorityValue = { high: 3, medium: 2, low: 1 }
 const duration = (block: CalendarBlock) => (block.end - block.start) * 60
@@ -19,7 +19,7 @@ const eligibleDays = (weekStart: string, days: number[]) => { const cutoff = sin
 const startForDay = (weekStart: string, day: number, startHour: number) => { const cutoff = singaporeCutoff(); return weekStart === cutoff.weekStart && day === cutoff.day ? Math.max(startHour, cutoff.time) : startHour }
 
 /** Pure scheduling core: it never mutates existing blocks and only returns a draft. */
-export function makeAllocationDrafts({ blocks, commitments, weekStart, startHour = 6, endHour = 23, maxDailyMinutes = 8 * 60, request, explicitMinutesByCommitment }: AllocationInput): CalendarBlock[] {
+export function makeAllocationDrafts({ blocks, commitments, weekStart, startHour = 6, endHour = 23, maxDailyMinutes = 8 * 60, request, explicitMinutesByCommitment, allowedDays }: AllocationInput): CalendarBlock[] {
   if (!isFutureWeek(weekStart)) return []
   const remaining = new Map(commitments.map((item) => [item.id, explicitMinutesByCommitment ? Math.max(0, explicitMinutesByCommitment[item.id] ?? 0) : Math.max(0, item.targetMinutes - blocks.filter((block) => block.commitmentId === item.id && (block.type === 'allocation' || block.type === 'buffer')).reduce((sum, block) => sum + duration(block), 0))]))
   if (request?.focusCommitmentId && request.reserveMinutes) remaining.set(request.focusCommitmentId, (remaining.get(request.focusCommitmentId) ?? 0) + request.reserveMinutes)
@@ -30,7 +30,8 @@ export function makeAllocationDrafts({ blocks, commitments, weekStart, startHour
   const dailyCap = 4 * 60
   for (const item of ordered) {
     let minutesLeft = remaining.get(item.id) ?? 0
-    const days = eligibleDays(weekStart, request?.focusCommitmentId === item.id && request.preferredDay !== undefined ? [request.preferredDay, ...[0, 1, 2, 3, 4, 5, 6].filter((day) => day !== request.preferredDay)] : [0, 1, 2, 3, 4, 5, 6])
+    const baseDays = allowedDays ?? [0, 1, 2, 3, 4, 5, 6]
+    const days = eligibleDays(weekStart, request?.focusCommitmentId === item.id && request.preferredDay !== undefined ? [request.preferredDay, ...baseDays.filter((day) => day !== request.preferredDay)] : baseDays)
     for (const day of days) {
       if (minutesLeft <= 0) break
       const dayKey = `${item.id}:${day}`
@@ -56,6 +57,24 @@ export function makeAllocationDrafts({ blocks, commitments, weekStart, startHour
     }
   }
   return proposed
+}
+
+export type ReplanDraft = { additions: CalendarBlock[]; removals: CalendarBlock[]; unresolvedMinutesByItem: Record<string, number> }
+const executionStatus = (block: CalendarBlock) => block.execution?.status ?? (block.completed ? 'completed' : (block.actualMinutes ?? 0) > 0 ? 'partial' : 'planned')
+const movableForReplan = (block: CalendarBlock, allowedDays: number[]) => allowedDays.includes(block.day) && (block.type === 'allocation' || block.type === 'buffer') && !block.locked && !block.pinned && !block.recurrenceTemplateId && executionStatus(block) === 'planned'
+
+/** Replaces only movable future flexible blocks and schedules toward exact range totals. */
+export function makeReplanDraft(input: Omit<AllocationInput, 'request' | 'explicitMinutesByCommitment'> & { allowedDays: number[]; requestedMinutesByItem: Record<string, number> }): ReplanDraft {
+  const removals = input.blocks.filter((block) => movableForReplan(block, input.allowedDays))
+  const protectedBlocks = input.blocks.filter((block) => !removals.includes(block))
+  const alreadyPlanned: Record<string, number> = {}
+  protectedBlocks.filter((block) => input.allowedDays.includes(block.day) && block.commitmentId && (block.type === 'allocation' || block.type === 'buffer')).forEach((block) => { if (block.commitmentId) alreadyPlanned[block.commitmentId] = (alreadyPlanned[block.commitmentId] ?? 0) + duration(block) })
+  const remaining = Object.fromEntries(Object.entries(input.requestedMinutesByItem).map(([id, minutes]) => [id, Math.max(0, minutes - (alreadyPlanned[id] ?? 0))]))
+  const additions = makeAllocationDrafts({ ...input, blocks: protectedBlocks, explicitMinutesByCommitment: remaining })
+  const addedByItem: Record<string, number> = {}
+  additions.forEach((block) => { if (block.commitmentId) addedByItem[block.commitmentId] = (addedByItem[block.commitmentId] ?? 0) + duration(block) })
+  const unresolvedMinutesByItem = Object.fromEntries(Object.entries(remaining).map(([id, minutes]) => [id, Math.max(0, Number(minutes) - (addedByItem[id] ?? 0))]).filter(([, minutes]) => Number(minutes) > 0)) as Record<string, number>
+  return { additions, removals, unresolvedMinutesByItem }
 }
 
 export function makeCatchUpDrafts(input: Omit<AllocationInput, 'explicitMinutesByCommitment' | 'request'>): CalendarBlock[] {

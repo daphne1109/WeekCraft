@@ -6,8 +6,12 @@ export type SchedulingPreferences = { focusStart: number; focusEnd: number; dail
 export const defaultSchedulingPreferences: SchedulingPreferences = { focusStart: 8, focusEnd: 22, dailyFlexibleMinutes: 8 * 60 }
 
 export type Commitment = { id: string; name: string; targetMinutes: number; color: string; priority: 'high' | 'medium' | 'low'; deadline?: string; remarks?: string }
-export type CalendarBlock = { id: string; title: string; commitmentId?: string; type: BlockType; day: number; start: number; end: number; locked?: boolean; pinned?: boolean; actualMinutes?: number; completed?: boolean; weekStart?: string; untilWeek?: string; excludedOccurrences?: string[]; repeat?: RepeatType; recurrenceTemplateId?: string }
-export type PlannerData = { commitments: Commitment[]; blocks: CalendarBlock[]; recurringBlocks?: CalendarBlock[]; routineDefaults?: RoutineDefaults; schedulingPreferences?: SchedulingPreferences }
+export type ExecutionStatus = 'planned' | 'in-progress' | 'completed' | 'partial' | 'skipped'
+export type BlockExecution = { status: ExecutionStatus; actualStart?: string; actualEnd?: string; actualMinutes?: number; productivity?: 1 | 2 | 3 | 4 | 5; remark?: string }
+export type CalendarBlock = { id: string; title: string; commitmentId?: string; type: BlockType; day: number; start: number; end: number; locked?: boolean; pinned?: boolean; actualMinutes?: number; completed?: boolean; execution?: BlockExecution; weekStart?: string; untilWeek?: string; excludedOccurrences?: string[]; repeat?: RepeatType; recurrenceTemplateId?: string }
+export type PlanChangeSummary = { id: string; title: string; commitmentId?: string; day: number; start: number; end: number }
+export type PlanSnapshot = { id: string; createdAt: string; rangeStart: string; rangeEnd: string; reason?: string; requestedMinutesByItem: Record<string, number>; beforeBlocks: CalendarBlock[]; afterBlocks: CalendarBlock[]; added: PlanChangeSummary[]; removed: PlanChangeSummary[]; moved: Array<{ before: PlanChangeSummary; after: PlanChangeSummary }>; unresolvedMinutesByItem: Record<string, number> }
+export type PlannerData = { commitments: Commitment[]; blocks: CalendarBlock[]; recurringBlocks?: CalendarBlock[]; routineDefaults?: RoutineDefaults; schedulingPreferences?: SchedulingPreferences; planSnapshots?: PlanSnapshot[] }
 
 export const timetableBlocks: CalendarBlock[] = [
   { id: 'tt-fit3181-workshop', title: 'FIT3181 Workshop', commitmentId: 'fit3181', type: 'fixed', day: 0, start: 8, end: 10, locked: true },
